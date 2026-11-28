@@ -5,10 +5,12 @@
 #include <asio/ip/network_v6.hpp>
 #include <asio/ip/udp.hpp>
 #include <asio/ip/v6_only.hpp>
+#include <openssl/rand.h>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <optional>
 #include <set>
 
 namespace crossdesk::lan {
@@ -18,9 +20,14 @@ using Udp = asio::ip::udp;
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
-// One link-scoped datagram carries a protocol marker and a big-endian TCP
-// port. The address always comes from the sender, never from the payload.
-constexpr std::array<unsigned char, 6> kMarker{'C', 'D', 'L', 'A', 'N', 1};
+// Version 2 appends a random, temporary instance ID to the version and port.
+// The address always comes from the sender, never from the payload.
+using InstanceId = std::array<unsigned char, 16>;
+constexpr std::array<unsigned char, 5> kMarker{'C', 'D', 'L', 'A', 'N'};
+constexpr size_t kVersionOffset = kMarker.size();
+constexpr size_t kPortOffset = kVersionOffset + 1;
+constexpr size_t kLegacySize = kPortOffset + 2;
+constexpr size_t kPacketSize = kLegacySize + InstanceId{}.size();
 constexpr unsigned short kDiscoveryPort = 52889;
 constexpr auto kPeerLifetime = 7s;
 constexpr size_t kMaxPeers = 128;
@@ -75,7 +82,8 @@ unsigned ActivePort(const std::map<std::string, unsigned>& listeners,
   return 0;
 }
 
-void Advertise(asio::io_context& io, const Link& link, unsigned port) {
+void Advertise(asio::io_context& io, const Link& link, unsigned port,
+               const std::optional<InstanceId>& instance) {
   asio::error_code error;
   Udp::socket socket(io);
   const Udp::endpoint local(link.address, 0);
@@ -100,12 +108,19 @@ void Advertise(asio::io_context& io, const Link& link, unsigned port) {
     group = scoped;
   }
   if (error) return;
-  std::array<unsigned char, kMarker.size() + 2> packet{};
+  const Udp::endpoint destination(group, kDiscoveryPort);
+  std::array<unsigned char, kPacketSize> packet{};
   std::copy(kMarker.begin(), kMarker.end(), packet.begin());
-  packet[kMarker.size()] = static_cast<unsigned char>(port >> 8);
-  packet.back() = static_cast<unsigned char>(port);
-  socket.send_to(asio::buffer(packet), Udp::endpoint(group, kDiscoveryPort), 0,
-                 error);
+  packet[kPortOffset] = static_cast<unsigned char>(port >> 8);
+  packet[kPortOffset + 1] = static_cast<unsigned char>(port);
+  if (instance) {
+    packet[kVersionOffset] = 2;
+    std::copy(instance->begin(), instance->end(), packet.begin() + kLegacySize);
+    socket.send_to(asio::buffer(packet), destination, 0, error);
+  }
+  // Older receivers still discover these hosts using the original packet.
+  packet[kVersionOffset] = 1;
+  socket.send_to(asio::buffer(packet.data(), kLegacySize), destination, 0, error);
 }
 
 // Keep memberships in sync with active links, and retry failed joins on the
@@ -156,9 +171,11 @@ struct Discovery::Impl {
   std::set<asio::ip::address_v4> joined_v4;
   std::set<unsigned> joined_v6;
   std::vector<Link> links;
+  std::optional<InstanceId> advertised_instance;
   struct Peer {
     unsigned port;
     Clock::time_point seen;
+    std::optional<InstanceId> instance;
   };
   std::map<Address, Peer> peers;
 
@@ -176,27 +193,33 @@ struct Discovery::Impl {
     if (!socket.is_open()) return;
     // The extra byte distinguishes an oversized datagram on systems that
     // silently truncate. Bound the work per poll even on a busy socket.
-    std::array<unsigned char, kMarker.size() + 3> packet{};
+    std::array<unsigned char, kPacketSize + 1> packet{};
     for (unsigned i = 0; i < kMaxPeers; ++i) {
       Udp::endpoint sender;
       asio::error_code error;
       const auto size = socket.receive_from(asio::buffer(packet), sender, 0, error);
       if (error == asio::error::message_size) continue;
       if (error) break;
-      if (size != kMarker.size() + 2 ||
+      const auto version = packet[kVersionOffset];
+      if (!((version == 1 && size == kLegacySize) ||
+            (version == 2 && size == kPacketSize)) ||
           !std::equal(kMarker.begin(), kMarker.end(), packet.begin()))
         continue;
       const unsigned port =
-          (static_cast<unsigned>(packet[kMarker.size()]) << 8) |
-          packet[kMarker.size() + 1];
+          (static_cast<unsigned>(packet[kPortOffset]) << 8) | packet[kPortOffset + 1];
       const auto address = sender.address();
       if (!port || !OnLink(address)) continue;
       const auto existing = peers.find(address);
-      if (existing != peers.end()) {
-        existing->second = {port, now};
-      } else if (peers.size() < kMaxPeers) {
-        peers.emplace(address, Peer{port, now});
+      if (existing == peers.end() && peers.size() >= kMaxPeers) continue;
+      // A compatibility packet must not replace a current version 2 record.
+      if (version == 1 && existing != peers.end() && existing->second.instance)
+        continue;
+      Peer peer{port, now, std::nullopt};
+      if (version == 2) {
+        auto& instance = peer.instance.emplace();
+        std::copy_n(packet.begin() + kLegacySize, instance.size(), instance.begin());
       }
+      peers.insert_or_assign(address, peer);
     }
   }
 };
@@ -224,9 +247,14 @@ void Discovery::Refresh(const std::vector<Interface>& interfaces,
   }
   Join(state.ipv4, Udp::v4(), state.joined_v4, desired_v4, kGroupV4);
   Join(state.ipv6, Udp::v6(), state.joined_v6, desired_v6, kGroupV6);
+  if (!listeners.empty() && !state.advertised_instance) {
+    InstanceId instance{};
+    if (RAND_bytes(instance.data(), instance.size()) == 1)
+      state.advertised_instance = instance;
+  }
   for (const auto& link : state.links) {
     const auto port = ActivePort(listeners, link.address);
-    if (port) Advertise(state.io, link, port);
+    if (port) Advertise(state.io, link, port, state.advertised_instance);
   }
 }
 
@@ -243,8 +271,13 @@ std::vector<std::string> Discovery::Poll() {
   state.Receive(state.ipv6, now);
   std::vector<std::string> endpoints;
   endpoints.reserve(state.peers.size());
-  for (const auto& [address, peer] : state.peers)
+  std::set<InstanceId> listed;
+  // Address order puts IPv4 first. Keep other addresses in the cache so
+  // another address can take its place when the preferred one expires.
+  for (const auto& [address, peer] : state.peers) {
+    if (peer.instance && !listed.insert(*peer.instance).second) continue;
     endpoints.push_back(FormatEndpoint(NumericAddress(address), peer.port));
+  }
   return endpoints;
 }
 }  // namespace crossdesk::lan
