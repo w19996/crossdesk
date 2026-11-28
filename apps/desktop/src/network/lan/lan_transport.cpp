@@ -1,5 +1,6 @@
 #include "lan_transport.h"
 
+#include "lan_discovery.h"
 #include "lan_mdns.h"
 
 #include <asio/thread_pool.hpp>
@@ -259,6 +260,9 @@ struct Transport::Impl {
   std::set<uint64_t> retired_listeners;
   std::mutex event_mutex;
   std::vector<Event> events;
+  std::unique_ptr<Discovery> discovery;
+  std::vector<std::string> discovered_endpoints;
+  bool discovery_changed = false;
   Impl() {
     Tick();
     thread = std::thread([this] { io.run(); });
@@ -300,6 +304,14 @@ struct Transport::Impl {
     timer.expires_after(std::chrono::seconds(1));
     timer.async_wait([this](const Error& error) {
       if (error || stopping) return;
+      if (discovery) {
+        auto endpoints = discovery->Poll();
+        std::lock_guard lock(event_mutex);
+        if (endpoints != discovered_endpoints) {
+          discovered_endpoints = std::move(endpoints);
+          discovery_changed = true;
+        }
+      }
       const auto now = Clock::now();
       std::vector<ChannelPtr> expired;
       for (const auto& [_, c] : channels) {
@@ -395,7 +407,7 @@ struct Transport::Impl {
             // it does not authenticate this certificate's device identity.
             const bool valid = X509_STORE_CTX_get_error_depth(store) == 0 &&
                                VerifyLanCertificate(certificate);
-            if (valid && c->state->logical) {
+            if (valid) {
               c->peer_fingerprint = CertificateFingerprint(certificate);
               if (c->peer_fingerprint.empty()) {
                 c->state->error = "FingerprintMissing";
@@ -898,7 +910,7 @@ Transport::Listener Transport::Listen(const Identity& identity,
       server->set_tcp_pre_bind_handler({});
       server->start_accept();
       impl_->servers[id] = server;
-      promise->set_value({id, actual_port});
+      promise->set_value({id, actual_port, binding});
     } catch (...) {
       promise->set_exception(std::current_exception());
     }
@@ -935,7 +947,7 @@ Transport::ChannelPtr Transport::Connect(const DialEndpoint& target,
     if (target.kind == DialEndpoint::DnsName)
       impl_->Resolve(c, target, expected_key);
     else
-      impl_->OpenClient(c, target.host, target.port, {});
+      impl_->OpenClient(c, target.host, target.port, expected_key);
   });
   return c;
 }
@@ -983,11 +995,28 @@ std::vector<Transport::Event> Transport::Poll() {
   result.swap(impl_->events);
   return result;
 }
+void Transport::RefreshDiscovery(std::map<std::string, unsigned> listeners) {
+  asio::post(impl_->io, [this, listeners = std::move(listeners)] {
+    if (impl_->stopping) return;
+    if (!impl_->discovery)
+      impl_->discovery = std::make_unique<Discovery>(impl_->io);
+    impl_->discovery->Refresh(LocalMulticastInterfaces(), listeners);
+  });
+}
+void Transport::StopDiscovery() {
+  asio::post(impl_->io, [this] { impl_->discovery.reset(); });
+}
+std::optional<std::vector<std::string>> Transport::TakeDiscoveredEndpoints() {
+  std::lock_guard lock(impl_->event_mutex);
+  if (!std::exchange(impl_->discovery_changed, false)) return std::nullopt;
+  return impl_->discovered_endpoints;
+}
 void Transport::Shutdown() {
   if (!impl_ || impl_->stopping.exchange(true)) return;
   asio::post(impl_->io, [this] {
     Error e;
     impl_->timer.cancel();
+    impl_->discovery.reset();
     while (!impl_->dials.empty()) impl_->EndDial(impl_->dials.begin()->second);
     for (auto& [_, server] : impl_->servers) server->stop_listening(e);
     for (auto& [_, c] : impl_->channels) impl_->Abort(c);

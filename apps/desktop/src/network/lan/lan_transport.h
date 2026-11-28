@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,7 @@ class Transport {
   struct Listener {
     uint64_t id;
     unsigned port;
+    std::string bind_address;
   };
   // Port zero lets the OS allocate and hold a free port on this address.
   Listener Listen(const Identity& identity, const std::string& address,
@@ -45,6 +47,9 @@ class Transport {
   void Authenticated(const ChannelPtr& channel);
   void Close(const ChannelPtr& channel);
   std::vector<Event> Poll();
+  void RefreshDiscovery(std::map<std::string, unsigned> listeners);
+  void StopDiscovery();
+  std::optional<std::vector<std::string>> TakeDiscoveredEndpoints();
   void Shutdown();
   struct Channel {
     uint64_t id = 0, listener = 0;

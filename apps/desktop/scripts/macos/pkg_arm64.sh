@@ -116,6 +116,8 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
     <string>应用需要发送 Apple 事件</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>应用需要录屏权限以捕获屏幕内容</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>CrossDesk 使用局域网发现附近的设备并建立 IP 直连</string>
 </dict>
 </plist>
 EOF

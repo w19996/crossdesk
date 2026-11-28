@@ -201,7 +201,7 @@ void SessionManager::ReplaceListener(const std::string& address, unsigned port,
     throw;
   }
   const auto old = previous == listeners_.end() ? 0 : previous->second.id;
-  listeners_[address] = {next.id, next.port};
+  listeners_[address] = next;
   SetListenerError(address, next.port, "");
   if (old) RetireListener(old);
 }
@@ -612,6 +612,7 @@ void SessionManager::Close(const SessionPtr& s, const std::string& error) {
 void SessionManager::Stop() {
   if (stopping_) return;
   stopping_ = true;
+  if (!controller_peer_) transport_.StopDiscovery();
   for (const auto& [_, listener] : listeners_) transport_.StopAccept(listener.id);
   listeners_.clear();
   listener_errors_.clear();
@@ -856,6 +857,10 @@ void SessionManager::Tick() {
     if (!controller_peer_) {
       interfaces_ = identity_.listen_all() ? local_interfaces : LocalIpInterfaces(true);
       RefreshListeners();
+      std::map<std::string, unsigned> active_ports;
+      for (const auto& [_, listener] : listeners_)
+        active_ports.emplace(listener.bind_address, listener.port);
+      transport_.RefreshDiscovery(std::move(active_ports));
     }
     for (auto& [_, s] : sessions_)
       if (s->phase != Session::Connecting &&

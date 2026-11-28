@@ -14237,6 +14237,34 @@
       "pt-BR": "Verifique a rede local, a resolução de nomes e as permissões de rede",
       "tr": "Yerel ağı, yerel ad çözümlemesini ve ağ izinlerini denetleyin",
       "he": "ודאו שהמכשירים מחוברים לאותה רשת מקומית ובדקו את פענוח השמות ואת הרשאות הגישה לרשת המקומית"
+    },
+    "附近的设备": {
+      "zh-Hans": "附近的设备",
+      "en": "Nearby Devices",
+      "ru": "Устройства поблизости",
+      "zh-Hant": "附近的裝置",
+      "ja": "近くのデバイス",
+      "ko": "주변 기기",
+      "de": "Geräte in der Nähe",
+      "fr": "Appareils à proximité",
+      "es": "Dispositivos cercanos",
+      "pt-BR": "Dispositivos próximos",
+      "tr": "Yakındaki cihazlar",
+      "he": "מכשירים בקרבת מקום"
+    },
+    "未发现设备。请确认对方在同一局域网并已启用 IP 直连。": {
+      "zh-Hans": "未发现设备。请确认对方在同一局域网并已启用 IP 直连。",
+      "en": "No devices found. Make sure the other computer is on the same LAN and has Direct IP enabled.",
+      "ru": "Устройства не найдены. Убедитесь, что другой компьютер в той же локальной сети и на нём включено прямое IP-подключение.",
+      "zh-Hant": "未發現裝置。請確認對方在同一區域網路並已啟用 IP 直連。",
+      "ja": "デバイスが見つかりません。相手のパソコンが同じ LAN に接続され、IP 直接接続が有効であることを確認してください。",
+      "ko": "기기를 찾지 못했습니다. 상대 컴퓨터가 같은 LAN에 연결되어 있고 IP 직접 연결이 켜져 있는지 확인하세요.",
+      "de": "Keine Geräte gefunden. Der andere Computer muss im selben LAN sein und die IP-Direktverbindung aktiviert haben.",
+      "fr": "Aucun appareil détecté. Vérifiez que l’autre ordinateur est sur le même réseau local et que la connexion IP directe est activée.",
+      "es": "No se encontraron dispositivos. Comprueba que el otro equipo esté en la misma red local y tenga activada la conexión IP directa.",
+      "pt-BR": "Nenhum dispositivo encontrado. Verifique se o outro computador está na mesma rede local e se a conexão IP direta está ativada.",
+      "tr": "Cihaz bulunamadı. Diğer bilgisayarın aynı yerel ağda olduğundan ve doğrudan IP bağlantısının etkin olduğundan emin olun.",
+      "he": "לא נמצאו מכשירים. ודאו שהמחשב השני מחובר לאותה רשת מקומית ושחיבור IP ישיר מופעל בו."
     }
   },
   "desktop": {
@@ -14781,7 +14809,9 @@
     "远端 IP 或域名",
     "输入 IP 或域名，可指定端口",
     "请输入有效的 IP 或域名",
-    "请检查同一局域网、本地名称解析和本地网络权限"
+    "请检查同一局域网、本地名称解析和本地网络权限",
+    "附近的设备",
+    "未发现设备。请确认对方在同一局域网并已启用 IP 直连。"
   ],
   "platforms": {
     "desktop": [
@@ -15368,7 +15398,9 @@
       "远端 IP 或域名",
       "输入 IP 或域名，可指定端口",
       "请输入有效的 IP 或域名",
-      "请检查同一局域网、本地名称解析和本地网络权限"
+      "请检查同一局域网、本地名称解析和本地网络权限",
+      "附近的设备",
+      "未发现设备。请确认对方在同一局域网并已启用 IP 直连。"
     ],
     "android": [
       " · 已完成",

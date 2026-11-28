@@ -177,6 +177,10 @@ bool Thumbnail::WriteRecord(const RecentConnection& connection) {
                                    {"target", connection.remote_id},
                                    {"spki_sha256", connection.lan.fingerprint},
                                    {"password", password}};
+  } else if (connection.remember_password &&
+             !connection.lan.address.empty() &&
+             lan::ValidFingerprint(connection.lan.fingerprint)) {
+    record["lan"]["spki_sha256"] = connection.lan.fingerprint;
   }
   std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
   output << record.dump();
@@ -249,6 +253,17 @@ bool Thumbnail::ReadRecord(const std::filesystem::path& path,
       }
     } else {
       password = record.value("password", "");
+      if (!password.empty() && !connection->lan.address.empty()) {
+        const auto& target = record.at("lan");
+        const auto fingerprint = target.find("spki_sha256");
+        if (fingerprint != target.end()) {
+          if (fingerprint->is_string() &&
+              lan::ValidFingerprint(fingerprint->get_ref<const std::string&>()))
+            connection->lan.fingerprint = *fingerprint;
+          else
+            password.clear();
+        }
+      }
     }
     connection->password =
         password.empty() ? "" : AES_decrypt(password, aes128_key_, aes128_iv_);

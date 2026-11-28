@@ -91,6 +91,9 @@ class SessionManager {
   void ResetPassword();
   void SetPassword(std::string password);
   bool listening() const { return !listeners_.empty(); }
+  std::optional<std::vector<std::string>> TakeDiscoveredEndpoints() {
+    return transport_.TakeDiscoveredEndpoints();
+  }
   struct ListenerIssue {
     std::string address;
     unsigned port;
@@ -144,11 +147,7 @@ class SessionManager {
   DeviceAuthLimiter auth_limiter_;
   CredentialWorkLimiter credential_work_limiter_;
   std::map<std::string, std::chrono::steady_clock::time_point> retry_at_;
-  struct Listener {
-    uint64_t id;
-    unsigned port;
-  };
-  std::map<std::string, Listener> listeners_;
+  std::map<std::string, Transport::Listener> listeners_;
   std::map<std::string, ListenerIssue> listener_errors_, listener_warnings_;
   uint64_t epoch_ = 1;
   bool stopping_ = false, network_drained_ = false;

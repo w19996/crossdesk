@@ -2098,7 +2098,8 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     }
     return true;
   });
-  main->on_lan_prepare_connect([this, main](slint::SharedString endpoint) {
+  main->on_lan_prepare_connect([this, main](slint::SharedString endpoint,
+                                          bool discovered) {
     try {
       const auto [address, port] = lan::ParseEndpoint(Trim(std::string(endpoint)), 52888);
       if (!LanAvailable()) return UiText(lan_error_.empty() ? "Busy" : lan_error_);
@@ -2115,8 +2116,10 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
             recent.lan.port != port)
           continue;
         lan_expected_key_ = recent.lan.fingerprint;
+        // Discovery is unauthenticated. Only reuse a password if TLS can
+        // verify the saved host key before sending it.
         if (recent.remember_password && lan::ValidPassword(recent.password) &&
-            (!lan::IsDnsName(address) ||
+            ((!discovered && !lan::IsDnsName(address)) ||
              lan::ValidFingerprint(lan_expected_key_))) {
           lan_saved_password_ = true;
           main->set_lan_access_password(UiText(recent.password));
@@ -2771,6 +2774,15 @@ void GuiApplication::Tick() {
   TickLan();
   TickControllerTrust();
   if (LanAvailable()) {
+    if (auto discovered = lan_->TakeDiscoveredEndpoints()) {
+      std::vector<slint::SharedString> endpoints;
+      endpoints.reserve(discovered->size());
+      for (const auto& endpoint : *discovered)
+        endpoints.push_back(UiText(endpoint));
+      ui_->main->set_lan_discovered_endpoints(
+          std::make_shared<slint::VectorModel<slint::SharedString>>(
+              std::move(endpoints)));
+    }
     const auto address = lan_->identity().settings().value("address", "");
     ui_->main->set_lan_listen_all(lan_->identity().listen_all());
     ui_->main->set_lan_password_pending(lan_->password_pending());

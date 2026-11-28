@@ -52,6 +52,8 @@ The eye button shows or hides the local password, the refresh button generates a
 
 The regular Windows, macOS, and Linux desktop clients can initiate and accept direct IP sessions. Android, iOS, and HarmonyOS phones and tablets can initiate them. The controller and desktop host need mutually reachable IPv4 or IPv6 addresses. A signaling server connection is optional.
 
+**Discover nearby computers.** Enable Direct IP on both computers and connect them to the same LAN. Switch the controller to **Direct IP mode**, choose the host's address and port under **Nearby Devices**, and enter its Direct IP password when prompted. You can switch between **Nearby Devices** and **Recent Connections**. A computer with multiple interfaces may appear at several addresses. Discovery uses LAN multicast on UDP port 52889. If the network blocks multicast, you can still enter a reachable address and port manually.
+
 **From a phone or tablet.** Enable direct IP on the computer and copy its displayed address. Paste it into **Device ID, IP or hostname** on the mobile home screen, tap **Connect**, and enter the computer’s **Direct IP password**. On iOS, allow Local Network access when prompted.
 
 1. **Enable and switch.** On each desktop client, select **Enable direct IP** under **Settings → General → Network** and save (enabled by default). Use the top-left button to switch to **Direct IP mode**.

@@ -510,6 +510,7 @@ export component MainWindow inherits Window {
             root.lan-open = false;
             root.lan-connecting = false;
             root.lan-listening = false;
+            root.lan-discovered-endpoints = [];
             root.lan-password-pending = false;
             root.lan-retry-after = 0;
             root.lan-access-password = "";
@@ -565,10 +566,13 @@ export component MainWindow inherits Window {
         } else { root.connect-requested(root.remote-id-input); }
     }
     public function request-lan-connection(address: string) {
+        root.open-lan-connection(address, false);
+    }
+    function open-lan-connection(address: string, discovered: bool) {
         if !root.ip-direct-enabled || root.connection-pending || root.lan-connecting || root.lan-open { return; }
         root.lan-access-password = "";
         root.lan-remember-password = false;
-        let error = root.lan-prepare-connect(address);
+        let error = root.lan-prepare-connect(address, discovered);
         root.connection-input-error = error == "Invalid LAN endpoint"
             ? GalleryStrings.texts[236]
             : LanStrings.error-message(error);
@@ -580,6 +584,8 @@ export component MainWindow inherits Window {
         }
     }
     in-out property <bool> lan-listening;
+    in-out property <[string]> lan-discovered-endpoints;
+    private property <bool> show-lan-discovery: true;
     in-out property <bool> lan-listen-all: true;
     in-out property <string> lan-listener-ip;
     in-out property <bool> lan-listener-ipv6;
@@ -640,7 +646,7 @@ export component MainWindow inherits Window {
     callback lan-reset-password;
     callback lan-copy-text(string) -> bool;
     callback lan-cancel-connect;
-    callback lan-prepare-connect(string) -> string;
+    callback lan-prepare-connect(string, bool) -> string;
     callback lan-connect(string, string, string, bool);
     private property <bool> prompt-password-required: root.lan-open || root.connection-password-required;
     private property <bool> prompt-validating: root.lan-open ? root.lan-connecting : root.connection-validating;
@@ -1822,9 +1828,10 @@ export component MainWindow inherits Window {
         recent-panel := TouchArea {
             y: 260px;
             height: parent.height - self.y;
+            private property <bool> show-nearby: root.lan-mode && root.show-lan-discovery;
             // This observer survives model resets that destroy hovered cards
             // before their has-hover changed handler can dismiss the details.
-            private property <bool> preview-hovered: root.window-active && self.has-hover
+            private property <bool> preview-hovered: !self.show-nearby && root.window-active && self.has-hover
                 && root.recent-tooltip-index >= 0
                 && root.recent-tooltip-index < root.recent-connections.length
                 && root.recent-connections[root.recent-tooltip-index].remote-id == root.recent-tooltip-id
@@ -1838,7 +1845,21 @@ export component MainWindow inherits Window {
                 if !self.preview-hovered { root.recent-tooltip-visible = false; }
             }
 
-            Text { x: 20px; y: 0px; width: recent-group-filter.x - self.x - 12px; height: 32px; text: UiStrings.recent-connections; font-size: 15px; font-weight: 600; color: WorkbenchStyle.text; vertical-alignment: center; }
+            Text {
+                x: 20px; y: 0px; width: (root.lan-mode ? lan-list-switch.x : recent-group-filter.x) - self.x - 12px; height: 32px;
+                text: recent-panel.show-nearby ? GalleryStrings.texts[238] : UiStrings.recent-connections;
+                font-size: 15px; font-weight: 600; color: WorkbenchStyle.text; vertical-alignment: center; overflow: elide;
+            }
+            lan-list-switch := WorkbenchButton {
+                visible: root.lan-mode;
+                x: parent.width - self.width - 20px; y: 0px;
+                width: 240px; height: 32px;
+                text: recent-panel.show-nearby ? UiStrings.recent-connections : GalleryStrings.texts[238];
+                clicked => {
+                    root.recent-tooltip-visible = false;
+                    root.show-lan-discovery = !root.show-lan-discovery;
+                }
+            }
             recent-group-filter := GroupFilter {
                 visible: !root.lan-mode;
                 x: parent.width - self.width - 20px; y: 0px;
@@ -1856,7 +1877,39 @@ export component MainWindow inherits Window {
                 selected(index) => { root.recent-group-selected(index); }
             }
 
+            if recent-panel.show-nearby: FlatSurface {
+                x: 20px; y: 36px; width: parent.width - 40px; height: 142px;
+                background: #f5f7fb;
+                outline-color: UiSurface.edge;
+                border-radius: UiRadius.surface;
+                clip: true;
+
+                if root.lan-discovered-endpoints.length == 0: Text {
+                    x: 16px; width: parent.width - 32px; height: parent.height;
+                    text: GalleryStrings.texts[239];
+                    font-size: 13px; color: WorkbenchStyle.muted;
+                    horizontal-alignment: center; vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                if root.lan-discovered-endpoints.length > 0: nearby-scroll := ScrollView {
+                    x: 8px; y: 5px; width: parent.width - 16px; height: parent.height - 10px;
+                    viewport-width: self.visible-width;
+                    VerticalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        for endpoint in root.lan-discovered-endpoints: WorkbenchButton {
+                            width: nearby-scroll.width - 12px; height: 40px;
+                            text: endpoint;
+                            accessible-label: UiStrings.connect + " · " + endpoint;
+                            enabled: !root.connection-pending && !root.lan-connecting && !root.lan-open;
+                            clicked => { root.open-lan-connection(endpoint, true); }
+                        }
+                    }
+                }
+            }
+
             recent-list := FlatSurface {
+                visible: !recent-panel.show-nearby;
                 x: 20px;
                 y: 36px;
                 width: parent.width - 40px;
