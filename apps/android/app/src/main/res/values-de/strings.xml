@@ -411,4 +411,6 @@
     <string name="text_ff7241ff93bd6907" formatted="false">"IP oder Hostnamen eingeben, optional mit Port"</string>
     <string name="text_f36b579d49cdc4c1" formatted="false">"Gültige IP oder gültigen Hostnamen eingeben"</string>
     <string name="text_8d6b894fd86867bb" formatted="false">"Lokales Netz, lokale Namensauflösung und Netzwerkrechte prüfen"</string>
+    <string name="text_ad890f1592275765" formatted="false">"Geräte in der Nähe"</string>
+    <string name="text_3a5e6b4dd63b84c1" formatted="false">"Keine Geräte gefunden. Der andere Computer muss im selben LAN sein und die IP-Direktverbindung aktiviert haben."</string>
 </resources>

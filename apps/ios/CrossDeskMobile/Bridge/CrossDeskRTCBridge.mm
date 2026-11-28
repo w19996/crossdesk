@@ -570,6 +570,14 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   return endpoint.empty() ? nil : [NSString stringWithUTF8String:endpoint.c_str()];
 }
 
++ (NSArray<NSString *> *)nearbyDevices:(BOOL)active {
+  const auto endpoints = crossdesk::mobile_controller::PollNearbyDevices(active);
+  NSMutableArray<NSString *> *result = [NSMutableArray arrayWithCapacity:endpoints.size()];
+  for (const auto& endpoint : endpoints)
+    [result addObject:[NSString stringWithUTF8String:endpoint.c_str()]];
+  return result;
+}
+
 + (nullable NSDictionary<NSString *, NSString *> *)deviceTrustInfoForDeviceID:(NSString *)deviceID {
   try {
     auto trust = LoadDeviceTrustIdentity();

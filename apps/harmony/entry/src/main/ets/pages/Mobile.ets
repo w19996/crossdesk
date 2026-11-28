@@ -98,6 +98,7 @@ struct Mobile {
     return saved;
   }
   private dismissModal(): void {
+    if (this.state.modal === 'nearby') { this.controller?.closeNearbyDevices(); return; }
     if (this.state.modal === 'privacyUnlock') this.controller?.dismissPrivacyUnlock();
     if (this.state.modal === 'password') { this.state.password = ''; this.showPassword = false; }
     this.previewToggle = this.state.previews; this.state.modal = '';
@@ -162,6 +163,10 @@ struct Mobile {
             action: () => this.controller?.requestConnection(this.state.remote) })
         }.width(96)
       }.width('100%')
+      Button(tr("附近的设备"), { type: ButtonType.Normal })
+        .fontSize(15).fontWeight(600).fontColor(MobileTheme.blue).height(44).width('100%')
+        .backgroundColor(MobileTheme.background).borderRadius(12)
+        .onClick(() => this.controller?.openNearbyDevices())
     }.padding(18).width('100%').backgroundColor(Color.White).borderRadius(20)
       .border({ width: 0.5, color: MobileTheme.line }).shadow({ radius: 14, color: '#0E000000', offsetY: 5 })
   }
@@ -653,7 +658,22 @@ struct Mobile {
   }
   @Builder
   DialogBody() {
-    if (this.state.modal === 'connecting') {
+    if (this.state.modal === 'nearby') {
+      Column({ space: 8 }) {
+        this.SheetHeader(tr("附近的设备"))
+        if (this.state.nearbyDevices.length === 0) {
+          Text(tr("未发现设备。请确认对方在同一局域网并已启用 IP 直连。"))
+            .fontSize(14).fontColor(MobileTheme.secondary).width('100%')
+        } else {
+          ForEach(this.state.nearbyDevices, (endpoint: string) => {
+            Button(endpoint, { type: ButtonType.Normal })
+              .fontSize(15).fontColor(MobileTheme.blue).height(44).width('100%')
+              .backgroundColor(MobileTheme.background).borderRadius(12)
+              .onClick(() => this.controller?.selectNearbyDevice(endpoint))
+          }, (endpoint: string) => endpoint)
+        }
+      }.padding(20).width('100%')
+    } else if (this.state.modal === 'connecting') {
       Column({ space: 14 }) {
         LoadingProgress().width(34).height(34).color(MobileTheme.blue)
         Text(tr("正在连接")).fontSize(20).fontWeight(600).fontColor(MobileTheme.ink)

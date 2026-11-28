@@ -399,6 +399,22 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(directEndpoint)(JNIEnv* env, jcl
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(isDomainEndpoint)(JNIEnv* env, jclass, jstring input) {
   return mobile_controller::DirectConnection::IsDomain(String(env, input));
 }
+extern "C" JNIEXPORT jobjectArray JNICALL JNI_METHOD(nearbyDevices)(
+    JNIEnv* env, jclass, jboolean active) {
+  const auto endpoints = mobile_controller::PollNearbyDevices(active);
+  const auto string_class = env->FindClass("java/lang/String");
+  if (!string_class) return nullptr;
+  auto result = env->NewObjectArray(static_cast<jsize>(endpoints.size()),
+                                    string_class, nullptr);
+  if (!result) return nullptr;
+  for (size_t i = 0; i < endpoints.size(); ++i) {
+    const auto endpoint = env->NewStringUTF(endpoints[i].c_str());
+    if (!endpoint) return nullptr;
+    env->SetObjectArrayElement(result, static_cast<jsize>(i), endpoint);
+    env->DeleteLocalRef(endpoint);
+  }
+  return result;
+}
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nConnect)(
     JNIEnv* env, jclass, jlong handle, jstring identity, jstring remote, jstring password, jstring expectedKey, jboolean saved) {
   auto* s = From(handle);

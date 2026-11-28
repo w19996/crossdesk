@@ -22,6 +22,26 @@ napi_value DirectEndpoint(napi_env env, napi_callback_info info) {
   napi_create_string_utf8(env, endpoint.data(), endpoint.size(), &result);
   return result;
 }
+napi_value NearbyDevices(napi_env env, napi_callback_info info) {
+  size_t count = 1;
+  napi_value argument, result;
+  bool active = false;
+  if (napi_get_cb_info(env, info, &count, &argument, nullptr, nullptr) != napi_ok ||
+      count != 1 || napi_get_value_bool(env, argument, &active) != napi_ok) {
+    napi_throw_type_error(env, nullptr, "Expected discovery state");
+    return nullptr;
+  }
+  const auto endpoints = crossdesk::harmony::MobileNearbyDevices(active);
+  if (napi_create_array_with_length(env, endpoints.size(), &result) != napi_ok)
+    return nullptr;
+  for (size_t i = 0; i < endpoints.size(); ++i) {
+    napi_value item;
+    if (napi_create_string_utf8(env, endpoints[i].data(), endpoints[i].size(), &item) != napi_ok ||
+        napi_set_element(env, result, static_cast<uint32_t>(i), item) != napi_ok)
+      return nullptr;
+  }
+  return result;
+}
 napi_value TrustKey(napi_env env, napi_callback_info) {
   try {
     const auto seed = crossdesk::harmony::MobileGenerateTrustKey();
@@ -78,12 +98,14 @@ napi_value Poll(napi_env env, napi_callback_info) {
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor properties[] = {
     {"mobileDirectEndpoint", nullptr, DirectEndpoint, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"mobileNearbyDevices", nullptr, NearbyDevices, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"mobileGenerateTrustKey", nullptr, TrustKey, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"mobileTrustInfo", nullptr, TrustInfo, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"mobileCommand", nullptr, Command, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"mobilePoll", nullptr, Poll, nullptr, nullptr, nullptr, napi_default, nullptr}};
   napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties);
   napi_add_env_cleanup_hook(env, [](void*) {
+    crossdesk::harmony::MobileNearbyDevices(false);
     crossdesk::harmony::MobileShutdown();
   }, nullptr);
   return exports;

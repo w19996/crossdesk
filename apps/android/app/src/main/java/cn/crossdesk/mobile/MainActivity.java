@@ -14,6 +14,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
+import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.text.*;
 import android.text.method.PasswordTransformationMethod;
@@ -23,6 +24,7 @@ import android.widget.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -92,6 +94,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private Dialog passwordDialog, progressDialog, privacyDialog;
     private AlertDialog disconnectDialog;
     private AlertDialog connectionDialog;
+    private AlertDialog nearbyDialog;
     private String pendingConnectionMessage="";
     private AlertDialog remoteUpdateDialog;
     private AlertDialog privacyUnlockDialog;
@@ -267,6 +270,14 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         TextView connect=ui.primary(L10n.tr("连接"),()->promptConnection(id()));connect.setContentDescription(L10n.tr("连接"));LinearLayout.LayoutParams buttonParams=ui.size(96,54);buttonParams.leftMargin=dp(10);entry.addView(connect,buttonParams);
         Runnable update=()->{connect.setEnabled(!id().isEmpty());connect.setAlpha(id().isEmpty()?.45f:1);};update.run();
         remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String formatted=formatId(value.toString());if(!formatted.equals(value.toString())){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
+        ui.gap(connection, 8);
+        TextView nearby = ui.action(L10n.tr("附近的设备"), BLUE, () -> {
+            hideKeyboard();
+            if (preferences.getBoolean("networkConsent", false)) showNearbyDevices();
+            else consent(this::showNearbyDevices);
+        });
+        nearby.setBackground(ui.background(BACKGROUND, 12));
+        connection.addView(nearby, ui.size(-1, 48));
         LinearLayout recent=column();recent.setPadding(dp(16),dp(16),dp(16),dp(16));ui.card(recent,18);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(20);content.addView(recent,p);
         JSONArray records=history.list(serverKey());recentPresence.watch(records,android.os.SystemClock.elapsedRealtime());LinearLayout heading=row();heading.addView(text(L10n.tr("最近连接"),20,true),new LinearLayout.LayoutParams(0,-2,1));
         if(!serverKey().equals(recentFilterServer)){recentFilter=null;recentFilterServer=serverKey();}
@@ -475,6 +486,60 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             public void afterTextChanged(Editable s) {}
         });
         updateUngrouped.run();
+    }
+    private void showNearbyDevices() {
+        if (!foreground || nearbyDialog != null || session != null) return;
+        WifiManager wifi = getApplicationContext().getSystemService(WifiManager.class);
+        WifiManager.MulticastLock multicast = wifi == null ? null
+                : wifi.createMulticastLock("CrossDesk nearby devices");
+        if (multicast != null) multicast.acquire();
+
+        FrameLayout panel = new FrameLayout(this);
+        panel.setMinimumHeight(dp(240));
+        ListView list = new ListView(this);
+        TextView empty = text(L10n.tr("未发现设备。请确认对方在同一局域网并已启用 IP 直连。"), 14, false);
+        empty.setGravity(Gravity.CENTER);
+        empty.setPadding(dp(20), 0, dp(20), 0);
+        panel.addView(list, new FrameLayout.LayoutParams(-1, -1));
+        panel.addView(empty, new FrameLayout.LayoutParams(-1, -1));
+        list.setEmptyView(empty);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
+        list.setAdapter(adapter);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(L10n.tr("附近的设备"))
+                .setView(panel).setNegativeButton(L10n.tr("关闭"), null).create();
+        nearbyDialog = dialog;
+        Runnable poll = new Runnable() {
+            private String[] previous = new String[0];
+            @Override public void run() {
+                if (nearbyDialog != dialog || !dialog.isShowing()) return;
+                String[] endpoints = NativeSession.nearbyDevices(true);
+                if (!Arrays.equals(previous, endpoints)) {
+                    previous = endpoints;
+                    adapter.setNotifyOnChange(false);
+                    adapter.clear();
+                    adapter.addAll(endpoints);
+                    adapter.notifyDataSetChanged();
+                }
+                mainHandler.postDelayed(this, 1000);
+            }
+        };
+        dialog.setOnDismissListener(d -> {
+            mainHandler.removeCallbacks(poll);
+            NativeSession.nearbyDevices(false);
+            if (multicast != null && multicast.isHeld()) multicast.release();
+            if (nearbyDialog == dialog) nearbyDialog = null;
+        });
+        list.setOnItemClickListener((parent, view, position, rowId) -> {
+            String endpoint = adapter.getItem(position);
+            if (endpoint == null) return;
+            dialog.dismiss();
+            remote.setText(endpoint);
+            expectedHostKey = "";
+            // Numeric history credentials lack an authenticated host key.
+            passwordSheet(endpoint, "", history.remembersPassword(serverKey(), endpoint));
+        });
+        dialog.show();
+        poll.run();
     }
     private void promptConnection(String id){
         if (session != null || (passwordDialog != null && passwordDialog.isShowing()) ||
@@ -1159,7 +1224,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     // onStart marks a new visit; focus/resume callbacks must not reopen a refused notice.
     @Override protected void onPause(){releaseKeys();if(controls!=null)controls.cancelMouseInput();if(video!=null)video.releaseMouse();super.onPause();}
     @Override protected void onStart(){super.onStart();foreground=true;restoreBackgroundSession();appUpdates.setEnabled(preferences.getBoolean("networkConsent",false));if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);ensureSignaling();showConnectionMessage();}
-    @Override protected void onStop(){dismissPrivacyUnlockDialog();if(controls!=null)controls.closeKeyboard();foreground=false;appUpdates.setEnabled(false);if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
+    @Override protected void onStop(){dismissPrivacyUnlockDialog();if(controls!=null)controls.closeKeyboard();foreground=false;appUpdates.setEnabled(false);if(nearbyDialog!=null)nearbyDialog.dismiss();if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
         if(connectionDialog!=null)connectionDialog.dismiss();
         // Closing native PiP is an explicit end, not a request for invisible
         // fallback. An unavailable/failed PiP can hand its live session off.

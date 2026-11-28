@@ -1,14 +1,40 @@
 #include "mobile_direct_connection.h"
 
+#include <chrono>
 #include <cstdio>
 #include <thread>
 
+#include "lan_discovery.h"
 #include "lan_session_manager.h"
 
 namespace crossdesk::mobile_controller {
 namespace {
 constexpr unsigned kDefaultPort = 52888;
+using Clock = std::chrono::steady_clock;
+
+struct NearbyReceiver {
+  asio::io_context io;
+  lan::Discovery discovery{io};
+  Clock::time_point refresh_at = Clock::time_point::min();
+};
 }
+
+std::vector<std::string> PollNearbyDevices(bool active) {
+  // The platform bridge polls and resets from the same UI thread.
+  thread_local std::unique_ptr<NearbyReceiver> receiver;
+  if (!active) {
+    receiver.reset();
+    return {};
+  }
+  if (!receiver) receiver = std::make_unique<NearbyReceiver>();
+  const auto now = Clock::now();
+  if (now >= receiver->refresh_at) {
+    receiver->discovery.Refresh(lan::LocalMulticastInterfaces(), {});
+    receiver->refresh_at = now + std::chrono::seconds(2);
+  }
+  return receiver->discovery.Poll();
+}
+
 struct DirectConnection::Impl {
   MiniRtcPeerPtr* peer = nullptr;
   std::shared_ptr<lan::Session> session;

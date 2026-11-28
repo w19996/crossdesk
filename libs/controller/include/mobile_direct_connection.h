@@ -10,10 +10,15 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "minirtc.h"
 
 namespace crossdesk::mobile_controller {
+
+// Poll from the foreground UI thread while the nearby-devices list is open.
+// Passing false drops all multicast memberships and cached endpoints.
+std::vector<std::string> PollNearbyDevices(bool active);
 
 // A controller borrows the platform's stream-configured peer for one outgoing
 // session. Start/Stop run on the platform RTC queue. Status is callback-safe.

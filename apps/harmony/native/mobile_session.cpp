@@ -510,6 +510,10 @@ std::string MobileDirectEndpoint(const std::string& input, bool domain_only) {
     return {};
   return mobile_controller::DirectConnection::Endpoint(input);
 }
+
+std::vector<std::string> MobileNearbyDevices(bool active) {
+  return mobile_controller::PollNearbyDevices(active);
+}
 std::string MobileTrustInfo(const std::string& seed, const std::string& device_id) {
   mobile_controller::DeviceTrustIdentity trust(seed);
   return json{{"pairing", trust.PairingInfo(device_id.substr(0, device_id.find('@')), "CrossDesk HarmonyOS Mobile")},

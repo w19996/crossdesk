@@ -411,4 +411,6 @@
     <string name="text_ff7241ff93bd6907" formatted="false">"Digite um IP ou nome do host e uma porta opcional"</string>
     <string name="text_f36b579d49cdc4c1" formatted="false">"Digite um IP ou nome do host válido"</string>
     <string name="text_8d6b894fd86867bb" formatted="false">"Verifique a rede local, a resolução de nomes e as permissões de rede"</string>
+    <string name="text_ad890f1592275765" formatted="false">"Dispositivos próximos"</string>
+    <string name="text_3a5e6b4dd63b84c1" formatted="false">"Nenhum dispositivo encontrado. Verifique se o outro computador está na mesma rede local e se a conexão IP direta está ativada."</string>
 </resources>

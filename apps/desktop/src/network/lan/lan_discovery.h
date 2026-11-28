@@ -10,7 +10,7 @@
 #include "lan_identity.h"
 
 namespace crossdesk::lan {
-// Owned by Transport and used only on its I/O thread.
+// Refresh and poll on the same thread. Sockets use nonblocking I/O.
 class Discovery {
  public:
   explicit Discovery(asio::io_context& io);

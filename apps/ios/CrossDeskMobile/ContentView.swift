@@ -194,6 +194,7 @@ private struct KeyboardDismissTapView: UIViewRepresentable {
 
 private struct ConnectionHomeView: View {
     @EnvironmentObject private var appUpdates: AppUpdateChecker
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var session: RemoteSessionModel
     @FocusState private var remoteIDFocused: Bool
     @State private var passwordPromptVisible = false
@@ -204,12 +205,18 @@ private struct ConnectionHomeView: View {
     @State private var groupFilter: String?
     @State private var groupDevice: RecentConnection?
     @State private var groupToDelete: (name: String, history: ConnectionHistory)?
+    @State private var showsNearbyDevices = false
+    @State private var nearbyDevices: [String] = []
 
     private let connectionAccent = Color(red: 0.18, green: 0.48, blue: 0.86)
     private let connectionAccentEnd = Color(red: 0.12, green: 0.38, blue: 0.78)
 
     private var trimmedRemoteID: String {
         session.remoteID.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var nearbyDiscoveryActive: Bool {
+        showsNearbyDevices && scenePhase == .active && session.hasNetworkConsent && !session.isConnecting
     }
 
     private var groupedRemoteID: Binding<String> {
@@ -344,6 +351,17 @@ private struct ConnectionHomeView: View {
             guard let prompt else { return }
             session.requestedPasswordPrompt = nil
             presentPasswordPrompt(for: prompt.target, replacement: prompt.expectedKey)
+        }
+        .task(id: nearbyDiscoveryActive) { @MainActor in
+            guard nearbyDiscoveryActive else { return }
+            defer {
+                _ = CrossDeskRTCBridge.nearbyDevices(false)
+                nearbyDevices = []
+            }
+            while !Task.isCancelled {
+                nearbyDevices = CrossDeskRTCBridge.nearbyDevices(true)
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
         }
         .sheet(item: $groupDevice) { device in
             RecentGroupEditor(device: device, groups: recentGroups) { groups in
@@ -511,6 +529,43 @@ private struct ConnectionHomeView: View {
                 .disabled(trimmedRemoteID.isEmpty || session.isConnecting)
                 .opacity(trimmedRemoteID.isEmpty || session.isConnecting ? 0.45 : 1)
                 .accessibilityLabel(NSLocalizedString("连接", comment: ""))
+            }
+            Button {
+                remoteIDFocused = false
+                if session.hasNetworkConsent {
+                    showsNearbyDevices.toggle()
+                } else {
+                    session.showPrivacyNotice()
+                }
+            } label: {
+                Label(NSLocalizedString("附近的设备", comment: ""),
+                      systemImage: showsNearbyDevices ? "chevron.up" : "wifi")
+                    .font(.subheadline.weight(.semibold))
+            }
+            .disabled(session.isConnecting)
+            if showsNearbyDevices && session.hasNetworkConsent {
+                if nearbyDevices.isEmpty {
+                    Text(NSLocalizedString("未发现设备。请确认对方在同一局域网并已启用 IP 直连。", comment: ""))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(nearbyDevices, id: \.self) { endpoint in
+                                Button {
+                                    presentPasswordPrompt(for: endpoint, discovered: true)
+                                } label: {
+                                    Text(endpoint)
+                                        .font(.callout.monospaced())
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                }
+                                .disabled(session.isConnecting)
+                            }
+                        }
+                    }
+                    .frame(height: min(140, CGFloat(nearbyDevices.count) * 48))
+                }
             }
         }
         .padding(18)
@@ -693,7 +748,8 @@ private struct ConnectionHomeView: View {
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
 
-    private func presentPasswordPrompt(for identifier: String, replacement: String? = nil) {
+    private func presentPasswordPrompt(for identifier: String, replacement: String? = nil,
+                                       discovered: Bool = false) {
         guard !passwordPromptVisible, session.canStartConnection else { return }
         guard session.hasNetworkConsent else {
             remoteIDFocused = false
@@ -707,7 +763,9 @@ private struct ConnectionHomeView: View {
         }
         remoteIDFocused = false
         guard let target = session.connectionTarget(trimmed) else { return }
-        if replacement == nil, CrossDeskRTCBridge.isDomainEndpoint(target),
+        showsNearbyDevices = false
+        if discovered { session.remoteID = target }
+        if !discovered, replacement == nil, CrossDeskRTCBridge.isDomainEndpoint(target),
            let saved = session.savedCredential(for: target) {
             session.remoteID = target
             session.connect(password: saved, rememberPassword: true, saved: true)
@@ -715,7 +773,8 @@ private struct ConnectionHomeView: View {
         }
         replacementKey = replacement
         promptRemoteID = target
-        promptPassword = CrossDeskRTCBridge.isDomainEndpoint(target) ? "" : session.savedPassword(for: target)
+        promptPassword = discovered || CrossDeskRTCBridge.isDomainEndpoint(target)
+            ? "" : session.savedPassword(for: target)
         promptRememberPassword = session.remembersPassword(for: target)
         passwordPromptVisible = true
     }

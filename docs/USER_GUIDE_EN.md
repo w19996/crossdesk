@@ -54,7 +54,7 @@ The regular Windows, macOS, and Linux desktop clients can initiate and accept di
 
 **Discover nearby computers.** Enable Direct IP on both computers and connect them to the same LAN. Switch the controller to **Direct IP mode**, choose the host's address and port under **Nearby Devices**, and enter its Direct IP password when prompted. You can switch between **Nearby Devices** and **Recent Connections**. A computer with multiple interfaces may appear at several addresses. Discovery uses LAN multicast on UDP port 52889. If the network blocks multicast, you can still enter a reachable address and port manually.
 
-**From a phone or tablet.** Enable direct IP on the computer and copy its displayed address. Paste it into **Device ID, IP or hostname** on the mobile home screen, tap **Connect**, and enter the computer’s **Direct IP password**. On iOS, allow Local Network access when prompted.
+**From a phone or tablet.** Enable Direct IP on the computer and connect your Android, iOS, or HarmonyOS device to the same LAN. Open **Nearby Devices** on the mobile home screen, choose the host's address and port, and enter its **Direct IP password**. On iOS, allow Local Network access when prompted. If the computer does not appear in the list, enter its address and port in **Device ID, IP or hostname**.
 
 1. **Enable and switch.** On each desktop client, select **Enable direct IP** under **Settings → General → Network** and save (enabled by default). Use the top-left button to switch to **Direct IP mode**.
 2. **Get the host address.** Read **Local IP / Port** on the host. The copy button copies the full `IP:port`. If several addresses are available, choose one reachable from the controller.

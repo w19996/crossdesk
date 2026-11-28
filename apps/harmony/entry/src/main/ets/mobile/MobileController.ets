@@ -50,6 +50,7 @@ export class MobileState {
   server: string = 'api.crossdesk.cn';
   port: string = '9099';
   remote: string = '';
+  nearbyDevices: string[] = [];
   password: string = '';
   remember: boolean = false;
   signal: number = -1;
@@ -125,6 +126,7 @@ export class MobileController {
   inbox: AnnouncementInbox;
   releaseInput: () => void = () => {};
   private foreground: boolean = true;
+  private nearbyTimer: number = -1;
   private context: common.UIAbilityContext;
   private timer: number = -1;
   private seconds: number = 0;
@@ -198,6 +200,7 @@ export class MobileController {
     catch { this.toast(tr("无法保存联网授权，请重试")); }
   }
   revoke(): void {
+    this.closeNearbyDevices();
     this.end(''); this.stopSignal(); this.state.consent = false; this.state.previews = false;
     this.store.put('consent', false); this.store.put('previews', false); this.store.clearPreviews(); this.history();
     this.state.update = ''; this.state.updateStatus = ''; this.state.page = 'home'; this.state.modal = 'consent';
@@ -208,11 +211,12 @@ export class MobileController {
     else this.state.modal = 'consent';
   }
   background(): void {
+    this.closeNearbyDevices();
     this.foreground = false; this.uiEpoch++; this.release(); this.platform.background();
     this.localVersionRequest = this.remoteVersionRequest = 0; this.checkingLocal = false; this.inbox.connect(false);
     if (!this.state.ready && !this.platform.choosing) { if (this.state.connecting) this.end(''); this.stopSignal(); }
   }
-  destroy(): void { this.foreground = false; this.end(''); this.stopSignal(); this.platform.dispose(); if (this.timer >= 0) clearInterval(this.timer); this.timer = -1; }
+  destroy(): void { this.closeNearbyDevices(); this.foreground = false; this.end(''); this.stopSignal(); this.platform.dispose(); if (this.timer >= 0) clearInterval(this.timer); this.timer = -1; }
   private async ensureSignal(): Promise<void> {
     if (!this.foreground || !this.state.consent || this.started || this.starting) return;
     this.starting = true; const session = ++this.session, scope = this.scope();
@@ -289,7 +293,30 @@ export class MobileController {
   async deleteRecent(id: string): Promise<void> {
     try { await this.store.delete(this.scope(), id); this.history(); } catch { this.toast(tr("记录或密码删除失败，请重试")); }
   }
-  async requestConnection(id: string): Promise<void> {
+  openNearbyDevices(): void {
+    if (!this.foreground || this.state.ready || this.state.connecting || this.state.modal) return;
+    if (!this.state.consent) { this.state.modal = 'consent'; return; }
+    this.state.modal = 'nearby';
+    this.state.nearbyDevices = bridge.mobileNearbyDevices(true);
+    this.nearbyTimer = setInterval(() => {
+      if (this.state.modal !== 'nearby') { this.closeNearbyDevices(); return; }
+      const endpoints = bridge.mobileNearbyDevices(true);
+      if (endpoints.join(',') !== this.state.nearbyDevices.join(',')) this.state.nearbyDevices = endpoints;
+    }, 1000);
+  }
+  closeNearbyDevices(): void {
+    if (this.nearbyTimer < 0) return;
+    clearInterval(this.nearbyTimer);
+    this.nearbyTimer = -1;
+    bridge.mobileNearbyDevices(false);
+    this.state.nearbyDevices = [];
+    if (this.state.modal === 'nearby') this.state.modal = '';
+  }
+  selectNearbyDevice(endpoint: string): void {
+    this.closeNearbyDevices();
+    this.requestConnection(endpoint, true);
+  }
+  async requestConnection(id: string, discovered: boolean = false): Promise<void> {
     if (this.state.connecting || this.state.ready || this.state.modal === 'password' || this.passwordLookupEpoch === this.uiEpoch) return;
     id = id.trim(); if (/^[0-9 ]+$/.test(id)) id = id.replace(/ /g, ''); this.state.remote = id;
     if (!/^[0-9]{9}$/.test(id)) {
@@ -299,13 +326,14 @@ export class MobileController {
     }
     if (!this.state.consent) { this.state.modal = 'consent'; return; }
     const epoch = ++this.uiEpoch, scope = this.scope();
-    this.passwordLookupEpoch = epoch;
     this.state.password = ''; this.state.notice = '';
     const record = this.store.recent(scope).find((d: RecentDevice) => d.id === id);
     this.state.remember = record?.remember ?? false;
     const fingerprint = record?.fingerprint ?? '';
     this.expectedKey = /^[0-9a-f]{64}$/.test(fingerprint) ? fingerprint : '';
     this.state.changedHostKey = false;
+    if (discovered) { this.state.modal = 'password'; return; }
+    this.passwordLookupEpoch = epoch;
     let password = '', notice = '';
     try {
       if (id.includes(':') && bridge.mobileDirectEndpoint(id, true)) {

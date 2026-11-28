@@ -4,6 +4,8 @@ const vm = require('node:vm');
 const path = require('node:path');
 const ts = require(process.argv[2]), root = process.argv[3];
 const commands = [], events = [], timers = new Map(), intervals = new Map(); let timerId = 0, time = 100;
+const discoveryPolls = [];
+const nearbyEndpoint = '192.0.2.30:55129';
 let preferences = new Map(), secrets = new Map(), records = new Map(), saves = [], platforms = [];
 class Store {
   constructor(){this.directory='/private/mobile';}
@@ -33,7 +35,11 @@ function load(name){
     setTimeout:fn=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id),
     setInterval:fn=>{intervals.set(++timerId,fn);return timerId;},clearInterval:id=>intervals.delete(id),
     require:name=>{
-      if(name==='libcrossdesk.so')return {default:{mobileCommand:s=>commands.push(JSON.parse(s)),mobilePoll:()=>JSON.stringify(events.splice(0))}};
+      if(name==='libcrossdesk.so')return {default:{
+        mobileCommand:s=>commands.push(JSON.parse(s)),mobilePoll:()=>JSON.stringify(events.splice(0)),
+        mobileDirectEndpoint:(id,domainOnly)=>!domainOnly && id===nearbyEndpoint ? id : '',
+        mobileNearbyDevices:active=>{discoveryPolls.push(active);return active?[nearbyEndpoint]:[];}
+      }};
       if(name==='@kit.AbilityKit')return {bundleManager:{BundleFlag:{GET_BUNDLE_INFO_DEFAULT:0},getBundleInfoForSelfSync:()=>({versionName:'1.6.1'})}};
       if(name==='@kit.ArkUI')return {display:{getDefaultDisplaySync:()=>({width:1080,height:2400})},promptAction:{showToast(){}}};
       if(name==='@kit.ArkTS')return {util:{TextDecoder:{create:()=>({decodeWithStream:()=> 'Privacy policy'})},TextEncoder:class{encodeInto(s){return Buffer.from(s);}}}};
@@ -49,8 +55,20 @@ const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
 function feed(c,event){events.push({session:c.session,...event});c.poll();}
 (async()=>{
   const c=new MobileController(context);await flush();assert.equal(commands.length,0);assert.equal(platforms[0].versionCalls,undefined);
+  c.openNearbyDevices();assert.deepEqual(discoveryPolls,[]);
   assert.equal(c.state.modal,'consent');await c.consent();await flush();
   assert(commands.some(c=>c.op==='start'));const start=commands.find(c=>c.op==='start');assert.equal(start.identity,'');
+  c.openNearbyDevices();assert.equal(c.state.nearbyDevices[0],nearbyEndpoint);
+  secrets.set(`password:${c.scope()}:${nearbyEndpoint}`,'legacy');
+  c.selectNearbyDevice(nearbyEndpoint);
+  assert.equal(c.state.modal,'password');assert.equal(c.state.remote,nearbyEndpoint);
+  assert(!commands.some(command=>command.op==='connect'));
+  assert.deepEqual(discoveryPolls,[true,false]);
+  c.state.modal='';
+  c.openNearbyDevices();c.background();
+  assert.deepEqual(discoveryPolls,[true,false,true,false]);
+  assert.equal(c.state.nearbyDevices.length,0);
+  c.resume();await flush();
   feed(c,{type:'identity',identity:'123456789@secret'});await flush();
   assert.equal(secrets.get('identity:api.crossdesk.cn:9099'),'123456789@secret');
   feed(c,{type:'identity',identity:'123456789'});await flush();

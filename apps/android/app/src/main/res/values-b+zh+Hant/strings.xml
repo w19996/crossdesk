@@ -411,4 +411,6 @@
     <string name="text_ff7241ff93bd6907" formatted="false">"輸入 IP 或網域名稱，可指定連接埠"</string>
     <string name="text_f36b579d49cdc4c1" formatted="false">"請輸入有效的 IP 或網域名稱"</string>
     <string name="text_8d6b894fd86867bb" formatted="false">"請檢查區域網路、本機名稱解析與網路權限"</string>
+    <string name="text_ad890f1592275765" formatted="false">"附近的裝置"</string>
+    <string name="text_3a5e6b4dd63b84c1" formatted="false">"未發現裝置。請確認對方在同一區域網路並已啟用 IP 直連。"</string>
 </resources>

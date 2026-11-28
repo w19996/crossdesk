@@ -8,6 +8,7 @@
 #define _MOBILE_SESSION_H_
 
 #include <string>
+#include <vector>
 
 namespace crossdesk::harmony {
 // Commands execute on one worker. MiniRTC callbacks copy their borrowed data
@@ -17,6 +18,7 @@ __attribute__((visibility("default"))) void MobileCommand(const std::string& jso
 __attribute__((visibility("default"))) std::string MobilePoll();
 __attribute__((visibility("default"))) std::string MobileDirectEndpoint(
     const std::string& input, bool domain_only = false);
+__attribute__((visibility("default"))) std::vector<std::string> MobileNearbyDevices(bool active);
 __attribute__((visibility("default"))) void MobileShutdown();
 __attribute__((visibility("default"))) std::string MobileGenerateTrustKey();
 __attribute__((visibility("default"))) std::string MobileTrustInfo(const std::string& seed, const std::string& device_id);
