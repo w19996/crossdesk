@@ -411,6 +411,6 @@
     <string name="text_ff7241ff93bd6907" formatted="false">"IP veya ana makine adı ve isteğe bağlı bağlantı noktası girin"</string>
     <string name="text_f36b579d49cdc4c1" formatted="false">"Geçerli bir IP veya ana makine adı girin"</string>
     <string name="text_8d6b894fd86867bb" formatted="false">"Yerel ağı, yerel ad çözümlemesini ve ağ izinlerini denetleyin"</string>
-    <string name="text_ad890f1592275765" formatted="false">"Yakındaki cihazlar"</string>
+    <string name="text_d1ee4560294e8cfc" formatted="false">"Yerel ağ cihazları"</string>
     <string name="text_3a5e6b4dd63b84c1" formatted="false">"Cihaz bulunamadı. Diğer bilgisayarın aynı yerel ağda olduğundan ve doğrudan IP bağlantısının etkin olduğundan emin olun."</string>
 </resources>

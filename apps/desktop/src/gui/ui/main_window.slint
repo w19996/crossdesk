@@ -511,6 +511,7 @@ export component MainWindow inherits Window {
             root.lan-connecting = false;
             root.lan-listening = false;
             root.lan-discovered-endpoints = [];
+            root.show-lan-discovery = false;
             root.lan-password-pending = false;
             root.lan-retry-after = 0;
             root.lan-access-password = "";
@@ -585,7 +586,7 @@ export component MainWindow inherits Window {
     }
     in-out property <bool> lan-listening;
     in-out property <[string]> lan-discovered-endpoints;
-    private property <bool> show-lan-discovery: true;
+    private property <bool> show-lan-discovery: false;
     in-out property <bool> lan-listen-all: true;
     in-out property <string> lan-listener-ip;
     in-out property <bool> lan-listener-ipv6;
@@ -1828,7 +1829,7 @@ export component MainWindow inherits Window {
         recent-panel := TouchArea {
             y: 260px;
             height: parent.height - self.y;
-            private property <bool> show-nearby: root.lan-mode && root.show-lan-discovery;
+            private property <bool> show-nearby: root.ip-direct-enabled && root.show-lan-discovery;
             // This observer survives model resets that destroy hovered cards
             // before their has-hover changed handler can dismiss the details.
             private property <bool> preview-hovered: !self.show-nearby && root.window-active && self.has-hover
@@ -1846,22 +1847,28 @@ export component MainWindow inherits Window {
             }
 
             Text {
-                x: 20px; y: 0px; width: (root.lan-mode ? lan-list-switch.x : recent-group-filter.x) - self.x - 12px; height: 32px;
-                text: recent-panel.show-nearby ? GalleryStrings.texts[238] : UiStrings.recent-connections;
+                visible: !root.ip-direct-enabled;
+                x: 20px; y: 0px; width: recent-group-filter.x - self.x - 12px; height: 32px;
+                text: UiStrings.recent-connections;
                 font-size: 15px; font-weight: 600; color: WorkbenchStyle.text; vertical-alignment: center; overflow: elide;
             }
-            lan-list-switch := WorkbenchButton {
-                visible: root.lan-mode;
-                x: parent.width - self.width - 20px; y: 0px;
-                width: 240px; height: 32px;
-                text: recent-panel.show-nearby ? UiStrings.recent-connections : GalleryStrings.texts[238];
-                clicked => {
-                    root.recent-tooltip-visible = false;
-                    root.show-lan-discovery = !root.show-lan-discovery;
+            if root.ip-direct-enabled: HorizontalLayout {
+                x: 20px; y: 0px; width: 388px; height: 32px; spacing: 6px;
+                for show-lan in [false, true]: WorkbenchButton {
+                    width: 191px; height: 32px;
+                    text: show-lan ? GalleryStrings.texts[238] : UiStrings.recent-connections;
+                    primary: show-lan == recent-panel.show-nearby;
+                    accessible-checkable: true;
+                    accessible-checked: show-lan == recent-panel.show-nearby;
+                    clicked => {
+                        recent-group-filter.close-menu();
+                        root.recent-tooltip-visible = false;
+                        root.show-lan-discovery = show-lan;
+                    }
                 }
             }
             recent-group-filter := GroupFilter {
-                visible: !root.lan-mode;
+                visible: !root.lan-mode && !recent-panel.show-nearby;
                 x: parent.width - self.width - 20px; y: 0px;
                 width: 155px; height: 32px;
                 normal-background: white;

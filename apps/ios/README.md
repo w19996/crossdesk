@@ -99,7 +99,7 @@ with Xmake precompiled package downloads disabled.
 2. Under **Signing & Capabilities**, select your own development team and set
    a bundle identifier available to that team. The checked-in signing team
    and `com.chunkdash.crossdesk` identifier belong to ChunkDash.
-   Nearby Devices requires Apple's multicast networking entitlement and a
+   LAN Devices requires Apple's multicast networking entitlement and a
    provisioning profile that includes it for the selected App ID. [Apple's multicast entitlement documentation](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.multicast)
 3. Connect and select a physical iPhone or iPad, configure device trust and
    Developer Mode as prompted by Xcode, then build and run. See Apple's

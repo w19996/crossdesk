@@ -205,7 +205,7 @@ private struct ConnectionHomeView: View {
     @State private var groupFilter: String?
     @State private var groupDevice: RecentConnection?
     @State private var groupToDelete: (name: String, history: ConnectionHistory)?
-    @State private var showsNearbyDevices = false
+    @State private var showsLanDevices = false
     @State private var nearbyDevices: [String] = []
 
     private let connectionAccent = Color(red: 0.18, green: 0.48, blue: 0.86)
@@ -216,7 +216,7 @@ private struct ConnectionHomeView: View {
     }
 
     private var nearbyDiscoveryActive: Bool {
-        showsNearbyDevices && scenePhase == .active && session.hasNetworkConsent && !session.isConnecting
+        showsLanDevices && scenePhase == .active && session.hasNetworkConsent && !session.isConnecting
     }
 
     private var groupedRemoteID: Binding<String> {
@@ -352,6 +352,9 @@ private struct ConnectionHomeView: View {
             session.requestedPasswordPrompt = nil
             presentPasswordPrompt(for: prompt.target, replacement: prompt.expectedKey)
         }
+        .onValueChange(of: session.hasNetworkConsent) { consent in
+            if !consent { showsLanDevices = false }
+        }
         .task(id: nearbyDiscoveryActive) { @MainActor in
             guard nearbyDiscoveryActive else { return }
             defer {
@@ -359,7 +362,8 @@ private struct ConnectionHomeView: View {
                 nearbyDevices = []
             }
             while !Task.isCancelled {
-                nearbyDevices = CrossDeskRTCBridge.nearbyDevices(true)
+                let endpoints = CrossDeskRTCBridge.nearbyDevices(true)
+                if nearbyDevices != endpoints { nearbyDevices = endpoints }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
@@ -530,43 +534,6 @@ private struct ConnectionHomeView: View {
                 .opacity(trimmedRemoteID.isEmpty || session.isConnecting ? 0.45 : 1)
                 .accessibilityLabel(NSLocalizedString("连接", comment: ""))
             }
-            Button {
-                remoteIDFocused = false
-                if session.hasNetworkConsent {
-                    showsNearbyDevices.toggle()
-                } else {
-                    session.showPrivacyNotice()
-                }
-            } label: {
-                Label(NSLocalizedString("附近的设备", comment: ""),
-                      systemImage: showsNearbyDevices ? "chevron.up" : "wifi")
-                    .font(.subheadline.weight(.semibold))
-            }
-            .disabled(session.isConnecting)
-            if showsNearbyDevices && session.hasNetworkConsent {
-                if nearbyDevices.isEmpty {
-                    Text(NSLocalizedString("未发现设备。请确认对方在同一局域网并已启用 IP 直连。", comment: ""))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(nearbyDevices, id: \.self) { endpoint in
-                                Button {
-                                    presentPasswordPrompt(for: endpoint, discovered: true)
-                                } label: {
-                                    Text(endpoint)
-                                        .font(.callout.monospaced())
-                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                        .contentShape(Rectangle())
-                                }
-                                .disabled(session.isConnecting)
-                            }
-                        }
-                    }
-                    .frame(height: min(140, CGFloat(nearbyDevices.count) * 48))
-                }
-            }
         }
         .padding(18)
         .background(Color(.secondarySystemGroupedBackground),
@@ -619,70 +586,37 @@ private struct ConnectionHomeView: View {
     @ViewBuilder
     private func recentConnectionsPanel(windowWidth: CGFloat) -> some View {
         let connections = orderedRecentConnections
-        let title = Text(NSLocalizedString("最近连接", comment: "")).font(.title3.bold())
         VStack(alignment: .leading, spacing: 14) {
-            if session.recentConnections.isEmpty {
-                title
-            } else {
-                let count = Text(String(format: NSLocalizedString("%1$@ 台设备", comment: ""), String(connections.count)))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline) {
-                        title
-                        Spacer(minLength: 8)
-                        count
-                        recentGroupPicker
-                    }
-                    VStack(alignment: .trailing, spacing: 4) {
-                        HStack(alignment: .firstTextBaseline) {
-                            title
-                            Spacer(minLength: 8)
-                            count
-                        }
-                        recentGroupPicker
+            Picker(NSLocalizedString("远程桌面", comment: ""), selection: Binding(
+                get: { showsLanDevices },
+                set: { showLan in
+                    remoteIDFocused = false
+                    if showLan && !session.hasNetworkConsent {
+                        session.showPrivacyNotice()
+                    } else {
+                        showsLanDevices = showLan
                     }
                 }
+            )) {
+                Text(NSLocalizedString("最近连接", comment: "")).tag(false)
+                Text(NSLocalizedString("局域网设备", comment: "")).tag(true)
             }
+            .pickerStyle(.segmented)
+            .disabled(session.isConnecting)
 
-            if session.recentConnections.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 30, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                    Text(NSLocalizedString("还没有连接记录", comment: ""))
-                        .font(.headline)
-                    Text(NSLocalizedString("成功连接后，这里会显示远端桌面的缩略图。", comment: ""))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if connections.isEmpty {
-                Text(NSLocalizedString("该分组暂无近期连接", comment: ""))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if showsLanDevices {
+                lanDevicesPanel
             } else {
-                ScrollView(.vertical) {
-                    LazyVGrid(columns: recentConnectionColumns(windowWidth: windowWidth), spacing: 12) {
-                        ForEach(connections) { connection in
-                            RecentConnectionCard(
-                                connection: connection,
-                                thumbnail: session.thumbnailImage(for: connection),
-                                online: session.isRecentConnectionOnline(connection),
-                                connect: {
-                                    connectRecent(connection)
-                                },
-                                rename: { session.editRecentConnection(connection.id, alias: $0) },
-                                editGroups: { groupDevice = connection },
-                                delete: {
-                                    session.removeRecentConnection(connection)
-                                }
-                            )
-                        }
+                if !session.recentConnections.isEmpty {
+                    HStack {
+                        Spacer()
+                        Text(String(format: NSLocalizedString("%1$@ 台设备", comment: ""), String(connections.count)))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        recentGroupPicker
                     }
-                    .padding(.bottom, 2)
                 }
+                recentConnectionList(connections, windowWidth: windowWidth)
             }
         }
         .padding(16)
@@ -692,6 +626,76 @@ private struct ConnectionHomeView: View {
         .overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(Color(.separator).opacity(0.35), lineWidth: 1)
+        }
+    }
+
+    @ViewBuilder
+    private var lanDevicesPanel: some View {
+        if nearbyDevices.isEmpty {
+            Text(NSLocalizedString("未发现设备。请确认对方在同一局域网并已启用 IP 直连。", comment: ""))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(nearbyDevices, id: \.self) { endpoint in
+                        Button {
+                            presentPasswordPrompt(for: endpoint, discovered: true)
+                        } label: {
+                            Text(endpoint)
+                                .font(.callout.monospaced())
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .disabled(session.isConnecting)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func recentConnectionList(_ connections: [RecentConnection], windowWidth: CGFloat) -> some View {
+        if session.recentConnections.isEmpty {
+            VStack(spacing: 10) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 30, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                Text(NSLocalizedString("还没有连接记录", comment: ""))
+                    .font(.headline)
+                Text(NSLocalizedString("成功连接后，这里会显示远端桌面的缩略图。", comment: ""))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if connections.isEmpty {
+            Text(NSLocalizedString("该分组暂无近期连接", comment: ""))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView(.vertical) {
+                LazyVGrid(columns: recentConnectionColumns(windowWidth: windowWidth), spacing: 12) {
+                    ForEach(connections) { connection in
+                        RecentConnectionCard(
+                            connection: connection,
+                            thumbnail: session.thumbnailImage(for: connection),
+                            online: session.isRecentConnectionOnline(connection),
+                            connect: {
+                                connectRecent(connection)
+                            },
+                            rename: { session.editRecentConnection(connection.id, alias: $0) },
+                            editGroups: { groupDevice = connection },
+                            delete: {
+                                session.removeRecentConnection(connection)
+                            }
+                        )
+                    }
+                }
+                .padding(.bottom, 2)
+            }
         }
     }
 
@@ -763,7 +767,6 @@ private struct ConnectionHomeView: View {
         }
         remoteIDFocused = false
         guard let target = session.connectionTarget(trimmed) else { return }
-        showsNearbyDevices = false
         if discovered { session.remoteID = target }
         if !discovered, replacement == nil, CrossDeskRTCBridge.isDomainEndpoint(target),
            let saved = session.savedCredential(for: target) {

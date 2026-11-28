@@ -94,7 +94,27 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private Dialog passwordDialog, progressDialog, privacyDialog;
     private AlertDialog disconnectDialog;
     private AlertDialog connectionDialog;
-    private AlertDialog nearbyDialog;
+    private SegmentedControl homeDeviceTabs;
+    private LinearLayout historyPanel;
+    private FrameLayout nearbyPanel;
+    private ArrayAdapter<String> nearbyAdapter;
+    private WifiManager.MulticastLock nearbyMulticast;
+    private boolean showsLanDevices, nearbyDiscoveryActive;
+    private String[] discoveredEndpoints = new String[0];
+    private final Runnable pollNearbyDevices = new Runnable() {
+        @Override public void run() {
+            if (!nearbyDiscoveryActive) return;
+            String[] endpoints = NativeSession.nearbyDevices(true);
+            if (!Arrays.equals(discoveredEndpoints, endpoints)) {
+                discoveredEndpoints = endpoints;
+                nearbyAdapter.setNotifyOnChange(false);
+                nearbyAdapter.clear();
+                nearbyAdapter.addAll(endpoints);
+                nearbyAdapter.notifyDataSetChanged();
+            }
+            mainHandler.postDelayed(this, 1000);
+        }
+    };
     private String pendingConnectionMessage="";
     private AlertDialog remoteUpdateDialog;
     private AlertDialog privacyUnlockDialog;
@@ -150,6 +170,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             else if(page.equals("session"))motion=PageHost.Motion.SESSION_OUT;
             else motion=navigatingBack||nextPage.equals("home")?PageHost.Motion.POP:PageHost.Motion.PUSH;
         }
+        stopNearbyDiscovery();
+        homeDeviceTabs=null;historyPanel=null;nearbyPanel=null;nearbyAdapter=null;
         if(root!=null)hideKeyboard();page=nextPage;
         // Remote controls own the IME inset. Android 11–14 otherwise also resize
         // the content, unlike Android 15's enforced edge-to-edge layout.
@@ -270,16 +292,31 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         TextView connect=ui.primary(L10n.tr("连接"),()->promptConnection(id()));connect.setContentDescription(L10n.tr("连接"));LinearLayout.LayoutParams buttonParams=ui.size(96,54);buttonParams.leftMargin=dp(10);entry.addView(connect,buttonParams);
         Runnable update=()->{connect.setEnabled(!id().isEmpty());connect.setAlpha(id().isEmpty()?.45f:1);};update.run();
         remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String formatted=formatId(value.toString());if(!formatted.equals(value.toString())){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
-        ui.gap(connection, 8);
-        TextView nearby = ui.action(L10n.tr("附近的设备"), BLUE, () -> {
-            hideKeyboard();
-            if (preferences.getBoolean("networkConsent", false)) showNearbyDevices();
-            else consent(this::showNearbyDevices);
+        LinearLayout devices = column();
+        devices.setPadding(dp(16), dp(16), dp(16), dp(16));
+        ui.card(devices, 18);
+        LinearLayout.LayoutParams panelParams = new LinearLayout.LayoutParams(-1, 0, 1);
+        panelParams.topMargin = dp(20);
+        content.addView(devices, panelParams);
+        homeDeviceTabs = new SegmentedControl(ui,
+                new String[]{L10n.tr("最近连接"), L10n.tr("局域网设备")},
+                showsLanDevices ? 1 : 0, true, index -> {
+            if (index == 1 && !preferences.getBoolean("networkConsent", false)) {
+                homeDeviceTabs.setSelection(0);
+                consent(() -> showDeviceTab(true));
+            } else {
+                showDeviceTab(index == 1);
+            }
         });
-        nearby.setBackground(ui.background(BACKGROUND, 12));
-        connection.addView(nearby, ui.size(-1, 48));
-        LinearLayout recent=column();recent.setPadding(dp(16),dp(16),dp(16),dp(16));ui.card(recent,18);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(20);content.addView(recent,p);
-        JSONArray records=history.list(serverKey());recentPresence.watch(records,android.os.SystemClock.elapsedRealtime());LinearLayout heading=row();heading.addView(text(L10n.tr("最近连接"),20,true),new LinearLayout.LayoutParams(0,-2,1));
+        devices.addView(homeDeviceTabs, ui.size(-1, -2));
+        ui.gap(devices, 12);
+
+        historyPanel = column();
+        devices.addView(historyPanel, new LinearLayout.LayoutParams(-1, 0, 1));
+        JSONArray records = history.list(serverKey());
+        recentPresence.watch(records, android.os.SystemClock.elapsedRealtime());
+        LinearLayout heading = row();
+        heading.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         if(!serverKey().equals(recentFilterServer)){recentFilter=null;recentFilterServer=serverKey();}
         if(records.length()>0){
             recentCount=text("",12,false);recentCount.setTextColor(SECONDARY);heading.addView(recentCount);
@@ -288,19 +325,22 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             recentFilterButton.setMaxWidth(dp(120));recentFilterButton.setPadding(dp(8),0,0,0);
             recentFilterButton.setGravity(Gravity.CENTER);recentFilterButton.setOnClickListener(v->showRecentFilter());
             heading.addView(recentFilterButton,ui.size(-2,44));
+            historyPanel.addView(heading);
         }
-        recent.addView(heading);
         if(records.length()==0){
-            LinearLayout empty=column();empty.setGravity(Gravity.CENTER);recent.addView(empty,new LinearLayout.LayoutParams(-1,0,1));empty.addView(ui.icon("history",0xFFB6B6BB),ui.size(34,34));ui.gap(empty,12);
+            LinearLayout empty=column();empty.setGravity(Gravity.CENTER);historyPanel.addView(empty,new LinearLayout.LayoutParams(-1,0,1));empty.addView(ui.icon("history",0xFFB6B6BB),ui.size(34,34));ui.gap(empty,12);
             TextView emptyTitle=text(L10n.tr("还没有连接记录"),17,true);emptyTitle.setGravity(Gravity.CENTER);empty.addView(emptyTitle);ui.gap(empty,8);TextView hint=text(L10n.tr("成功连接后，这里会显示最近的远程设备。"),13,false);hint.setTextColor(SECONDARY);hint.setGravity(Gravity.CENTER);empty.addView(hint);
         }else{
-            ui.gap(recent,14);ScrollView scroll=new ScrollView(this);recent.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));recentGrid=column();scroll.addView(recentGrid);
+            ui.gap(historyPanel, 8);ScrollView scroll=new ScrollView(this);historyPanel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));recentGrid=column();scroll.addView(recentGrid);
             recentGrid.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
                 int width=right-left;if(width<=0)return;
                 int columns=width<dp(300)?1:Math.max(2,Math.min(4,(width+dp(12))/dp(192)));
                 if(columns!=recentColumns){recentColumns=columns;view.post(()->{if(view==recentGrid)renderRecentConnections();});}
             });renderRecentConnections();
         }
+        nearbyPanel = createLanDevicesPanel();
+        devices.addView(nearbyPanel, new LinearLayout.LayoutParams(-1, 0, 1));
+        showDeviceTab(showsLanDevices && preferences.getBoolean("networkConsent", false));
         if(!message.isEmpty())pendingConnectionMessage=message;
         showConnectionMessage();
     }
@@ -487,59 +527,59 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         });
         updateUngrouped.run();
     }
-    private void showNearbyDevices() {
-        if (!foreground || nearbyDialog != null || session != null) return;
-        WifiManager wifi = getApplicationContext().getSystemService(WifiManager.class);
-        WifiManager.MulticastLock multicast = wifi == null ? null
-                : wifi.createMulticastLock("CrossDesk nearby devices");
-        if (multicast != null) multicast.acquire();
-
+    private FrameLayout createLanDevicesPanel() {
         FrameLayout panel = new FrameLayout(this);
-        panel.setMinimumHeight(dp(240));
         ListView list = new ListView(this);
         TextView empty = text(L10n.tr("未发现设备。请确认对方在同一局域网并已启用 IP 直连。"), 14, false);
+        empty.setTextColor(SECONDARY);
         empty.setGravity(Gravity.CENTER);
-        empty.setPadding(dp(20), 0, dp(20), 0);
+        empty.setPadding(dp(12), 0, dp(12), 0);
         panel.addView(list, new FrameLayout.LayoutParams(-1, -1));
         panel.addView(empty, new FrameLayout.LayoutParams(-1, -1));
         list.setEmptyView(empty);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
-        list.setAdapter(adapter);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(L10n.tr("附近的设备"))
-                .setView(panel).setNegativeButton(L10n.tr("关闭"), null).create();
-        nearbyDialog = dialog;
-        Runnable poll = new Runnable() {
-            private String[] previous = new String[0];
-            @Override public void run() {
-                if (nearbyDialog != dialog || !dialog.isShowing()) return;
-                String[] endpoints = NativeSession.nearbyDevices(true);
-                if (!Arrays.equals(previous, endpoints)) {
-                    previous = endpoints;
-                    adapter.setNotifyOnChange(false);
-                    adapter.clear();
-                    adapter.addAll(endpoints);
-                    adapter.notifyDataSetChanged();
-                }
-                mainHandler.postDelayed(this, 1000);
-            }
-        };
-        dialog.setOnDismissListener(d -> {
-            mainHandler.removeCallbacks(poll);
-            NativeSession.nearbyDevices(false);
-            if (multicast != null && multicast.isHeld()) multicast.release();
-            if (nearbyDialog == dialog) nearbyDialog = null;
-        });
+        nearbyAdapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
+        list.setAdapter(nearbyAdapter);
         list.setOnItemClickListener((parent, view, position, rowId) -> {
-            String endpoint = adapter.getItem(position);
-            if (endpoint == null) return;
-            dialog.dismiss();
+            String endpoint = nearbyAdapter.getItem(position);
+            if (endpoint == null || session != null || passwordDialog != null) return;
+            hideKeyboard();
             remote.setText(endpoint);
             expectedHostKey = "";
             // Numeric history credentials lack an authenticated host key.
             passwordSheet(endpoint, "", history.remembersPassword(serverKey(), endpoint));
         });
-        dialog.show();
-        poll.run();
+        return panel;
+    }
+    private void showDeviceTab(boolean lan) {
+        if (homeDeviceTabs == null) return;
+        hideKeyboard();
+        showsLanDevices = lan;
+        homeDeviceTabs.setSelection(lan ? 1 : 0);
+        historyPanel.setVisibility(lan ? View.GONE : View.VISIBLE);
+        nearbyPanel.setVisibility(lan ? View.VISIBLE : View.GONE);
+        if (lan) startNearbyDiscovery();
+        else stopNearbyDiscovery();
+    }
+    private void startNearbyDiscovery() {
+        if (nearbyDiscoveryActive || !foreground || !showsLanDevices || nearbyAdapter == null ||
+                !preferences.getBoolean("networkConsent", false)) return;
+        WifiManager wifi = getApplicationContext().getSystemService(WifiManager.class);
+        if (wifi != null) {
+            nearbyMulticast = wifi.createMulticastLock("CrossDesk LAN devices");
+            nearbyMulticast.acquire();
+        }
+        nearbyDiscoveryActive = true;
+        pollNearbyDevices.run();
+    }
+    private void stopNearbyDiscovery() {
+        if (!nearbyDiscoveryActive) return;
+        nearbyDiscoveryActive = false;
+        mainHandler.removeCallbacks(pollNearbyDevices);
+        NativeSession.nearbyDevices(false);
+        if (nearbyMulticast != null) nearbyMulticast.release();
+        nearbyMulticast = null;
+        discoveredEndpoints = new String[0];
+        nearbyAdapter.clear();
     }
     private void promptConnection(String id){
         if (session != null || (passwordDialog != null && passwordDialog.isShowing()) ||
@@ -1223,8 +1263,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     @Override protected void onResume(){super.onResume();verifySignaling();privacyChanged();if(!isInPictureInPictureMode())enteredPictureInPicture=false;setPictureInPictureUi(isInPictureInPictureMode());updatePictureInPicture();if(ready&&!canUsePictureInPicture())prepareBackgroundSession(true);if(backgroundSession!=null)requestBackgroundNotifications();}
     // onStart marks a new visit; focus/resume callbacks must not reopen a refused notice.
     @Override protected void onPause(){releaseKeys();if(controls!=null)controls.cancelMouseInput();if(video!=null)video.releaseMouse();super.onPause();}
-    @Override protected void onStart(){super.onStart();foreground=true;restoreBackgroundSession();appUpdates.setEnabled(preferences.getBoolean("networkConsent",false));if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);ensureSignaling();showConnectionMessage();}
-    @Override protected void onStop(){dismissPrivacyUnlockDialog();if(controls!=null)controls.closeKeyboard();foreground=false;appUpdates.setEnabled(false);if(nearbyDialog!=null)nearbyDialog.dismiss();if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
+    @Override protected void onStart(){super.onStart();foreground=true;restoreBackgroundSession();startNearbyDiscovery();appUpdates.setEnabled(preferences.getBoolean("networkConsent",false));if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);ensureSignaling();showConnectionMessage();}
+    @Override protected void onStop(){dismissPrivacyUnlockDialog();if(controls!=null)controls.closeKeyboard();foreground=false;appUpdates.setEnabled(false);stopNearbyDiscovery();if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
         if(connectionDialog!=null)connectionDialog.dismiss();
         // Closing native PiP is an explicit end, not a request for invisible
         // fallback. An unavailable/failed PiP can hand its live session off.

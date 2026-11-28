@@ -411,6 +411,6 @@
     <string name="text_ff7241ff93bd6907" formatted="false">"IP 또는 호스트 이름과 선택적으로 포트를 입력하세요"</string>
     <string name="text_f36b579d49cdc4c1" formatted="false">"유효한 IP 또는 호스트 이름을 입력하세요"</string>
     <string name="text_8d6b894fd86867bb" formatted="false">"같은 LAN, 로컬 이름 확인 및 네트워크 권한을 확인하세요"</string>
-    <string name="text_ad890f1592275765" formatted="false">"주변 기기"</string>
+    <string name="text_d1ee4560294e8cfc" formatted="false">"LAN 기기"</string>
     <string name="text_3a5e6b4dd63b84c1" formatted="false">"기기를 찾지 못했습니다. 상대 컴퓨터가 같은 LAN에 연결되어 있고 IP 직접 연결이 켜져 있는지 확인하세요."</string>
 </resources>

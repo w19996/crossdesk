@@ -387,5 +387,5 @@
 "输入 IP 或域名，可指定端口" = "Introduzca una IP o nombre de host y un puerto opcional";
 "请输入有效的 IP 或域名" = "Introduzca una IP o un nombre de host válido";
 "请检查同一局域网、本地名称解析和本地网络权限" = "Compruebe la red local, la resolución de nombres y los permisos de red";
-"附近的设备" = "Dispositivos cercanos";
+"局域网设备" = "Dispositivos de la red local";
 "未发现设备。请确认对方在同一局域网并已启用 IP 直连。" = "No se encontraron dispositivos. Comprueba que el otro equipo esté en la misma red local y tenga activada la conexión IP directa.";

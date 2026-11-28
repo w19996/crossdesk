@@ -387,5 +387,5 @@
 "输入 IP 或域名，可指定端口" = "IP veya ana makine adı ve isteğe bağlı bağlantı noktası girin";
 "请输入有效的 IP 或域名" = "Geçerli bir IP veya ana makine adı girin";
 "请检查同一局域网、本地名称解析和本地网络权限" = "Yerel ağı, yerel ad çözümlemesini ve ağ izinlerini denetleyin";
-"附近的设备" = "Yakındaki cihazlar";
+"局域网设备" = "Yerel ağ cihazları";
 "未发现设备。请确认对方在同一局域网并已启用 IP 直连。" = "Cihaz bulunamadı. Diğer bilgisayarın aynı yerel ağda olduğundan ve doğrudan IP bağlantısının etkin olduğundan emin olun.";

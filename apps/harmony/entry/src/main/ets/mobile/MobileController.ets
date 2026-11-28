@@ -50,6 +50,7 @@ export class MobileState {
   server: string = 'api.crossdesk.cn';
   port: string = '9099';
   remote: string = '';
+  showsLanDevices: boolean = false;
   nearbyDevices: string[] = [];
   password: string = '';
   remember: boolean = false;
@@ -207,11 +208,12 @@ export class MobileController {
   }
   resume(): void {
     this.foreground = true; this.platform.resume(); this.syncPrivacy();
+    this.startNearbyDiscovery();
     if (this.state.consent) { this.ensureSignal(); this.send({op: 'verifySignaling', session: this.session}); this.checkLocal(); this.inbox.connect(this.state.signal === 1); }
     else this.state.modal = 'consent';
   }
   background(): void {
-    this.closeNearbyDevices();
+    this.stopNearbyDiscovery();
     this.foreground = false; this.uiEpoch++; this.release(); this.platform.background();
     this.localVersionRequest = this.remoteVersionRequest = 0; this.checkingLocal = false; this.inbox.connect(false);
     if (!this.state.ready && !this.platform.choosing) { if (this.state.connecting) this.end(''); this.stopSignal(); }
@@ -255,7 +257,11 @@ export class MobileController {
     if (changed) { this.state.recentFilter = undefined; this.end(''); this.stopSignal(); this.inbox.reset(); this.history(); this.ensureSignal(); }
     this.navigate('settings');
   }
-  navigate(page: string): void { this.uiEpoch++; this.state.page = page; this.state.modal = ''; }
+  navigate(page: string): void {
+    this.uiEpoch++; this.state.page = page; this.state.modal = '';
+    if (page === 'home') this.startNearbyDiscovery();
+    else this.stopNearbyDiscovery();
+  }
   async pairingInfo(copy: boolean): Promise<void> {
     try {
       const seed = await this.store.trustKey();
@@ -296,24 +302,31 @@ export class MobileController {
   openNearbyDevices(): void {
     if (!this.foreground || this.state.ready || this.state.connecting || this.state.modal) return;
     if (!this.state.consent) { this.state.modal = 'consent'; return; }
-    this.state.modal = 'nearby';
+    this.state.showsLanDevices = true;
+    this.startNearbyDiscovery();
+  }
+  private startNearbyDiscovery(): void {
+    if (this.nearbyTimer >= 0 || !this.foreground || !this.state.consent ||
+        !this.state.showsLanDevices || this.state.page !== 'home') return;
     this.state.nearbyDevices = bridge.mobileNearbyDevices(true);
     this.nearbyTimer = setInterval(() => {
-      if (this.state.modal !== 'nearby') { this.closeNearbyDevices(); return; }
+      if (this.state.page !== 'home') { this.stopNearbyDiscovery(); return; }
       const endpoints = bridge.mobileNearbyDevices(true);
       if (endpoints.join(',') !== this.state.nearbyDevices.join(',')) this.state.nearbyDevices = endpoints;
     }, 1000);
   }
   closeNearbyDevices(): void {
+    this.state.showsLanDevices = false;
+    this.stopNearbyDiscovery();
+  }
+  private stopNearbyDiscovery(): void {
     if (this.nearbyTimer < 0) return;
     clearInterval(this.nearbyTimer);
     this.nearbyTimer = -1;
     bridge.mobileNearbyDevices(false);
     this.state.nearbyDevices = [];
-    if (this.state.modal === 'nearby') this.state.modal = '';
   }
   selectNearbyDevice(endpoint: string): void {
-    this.closeNearbyDevices();
     this.requestConnection(endpoint, true);
   }
   async requestConnection(id: string, discovered: boolean = false): Promise<void> {
@@ -389,6 +402,7 @@ export class MobileController {
     this.connection++; this.uiEpoch++; this.pendingPassword = ''; this.joinSent = false; this.sendingFile = false;
     this.privacyScreen = new RemotePrivacyScreen(); this.syncPrivacy();
     this.state.connecting = this.state.ready = false; this.state.page = 'home'; this.state.modal = ''; this.state.password = '';
+    this.startNearbyDiscovery();
     this.state.receivedPath = this.state.receivedName = this.state.remoteClipboard = this.state.clipboardText = ''; this.remoteVersionRequest = 0;
     if (this.settingsTimeout >= 0) clearTimeout(this.settingsTimeout); this.settingsTimeout = -1;
     this.history(); if (reason) { this.state.notice = reason; this.state.modal = 'notice'; }
@@ -650,6 +664,7 @@ export class MobileController {
     this.inbox.connect(this.state.signal === 1 && this.foreground && this.state.consent);
   }
   private connected(fingerprint: string): void {
+    this.stopNearbyDiscovery();
     this.state.ready = true; this.state.connecting = false; this.state.modal = ''; this.state.page = 'session';
     const device: RecentDevice = { id: this.connectingId, name: this.state.hostName || this.connectingId,
       platform: this.state.platform, remember: this.state.remember, preview: '', alias: '', groups: [] };

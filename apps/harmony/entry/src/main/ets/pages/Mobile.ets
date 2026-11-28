@@ -98,7 +98,6 @@ struct Mobile {
     return saved;
   }
   private dismissModal(): void {
-    if (this.state.modal === 'nearby') { this.controller?.closeNearbyDevices(); return; }
     if (this.state.modal === 'privacyUnlock') this.controller?.dismissPrivacyUnlock();
     if (this.state.modal === 'password') { this.state.password = ''; this.showPassword = false; }
     this.previewToggle = this.state.previews; this.state.modal = '';
@@ -163,10 +162,6 @@ struct Mobile {
             action: () => this.controller?.requestConnection(this.state.remote) })
         }.width(96)
       }.width('100%')
-      Button(tr("附近的设备"), { type: ButtonType.Normal })
-        .fontSize(15).fontWeight(600).fontColor(MobileTheme.blue).height(44).width('100%')
-        .backgroundColor(MobileTheme.background).borderRadius(12)
-        .onClick(() => this.controller?.openNearbyDevices())
     }.padding(18).width('100%').backgroundColor(Color.White).borderRadius(20)
       .border({ width: 0.5, color: MobileTheme.line }).shadow({ radius: 14, color: '#0E000000', offsetY: 5 })
   }
@@ -269,34 +264,67 @@ struct Mobile {
   @Builder
   Recent() {
     Column({ space: 14 }) {
-      Row() {
-        Text(tr("最近连接")).fontSize(20).fontWeight(600).fontColor(MobileTheme.ink).layoutWeight(1)
-        if (this.state.recent.length) {
-          Text(tr("{0} 台设备", [String(this.visibleRecent().length)])).fontSize(12).fontColor(MobileTheme.secondary)
-          Button(this.groupFilterLabel() + ' ▾', { type: ButtonType.Normal })
-            .fontSize(13).fontColor(MobileTheme.blue).backgroundColor(Color.Transparent)
-            .constraintSize({ maxWidth: '40%', minHeight: 44 }).margin({ left: 6 })
-            .accessibilityText(tr("分组") + ' · ' + this.groupFilterLabel())
-            .bindMenu(this.RecentFilterMenu())
-        }
-      }.width('100%')
-      if (this.state.recent.length === 0) {
-        Column() {
-          MobileIcon({ name: 'history', iconExtent: 34, color: '#B6B6BB' })
-          Text(tr("还没有连接记录")).fontSize(17).fontWeight(600).fontColor(MobileTheme.ink).margin({ top: 12, bottom: 8 })
-          Text(tr("成功连接后，这里会显示最近的远程设备。")).fontSize(13).lineHeight(19).fontColor(MobileTheme.secondary).textAlign(TextAlign.Center)
-        }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center).padding({ left: 6, right: 6 })
-      } else if (!this.visibleRecent().length) {
-        Text(tr("该分组暂无近期连接")).fontSize(14).fontColor(MobileTheme.secondary).layoutWeight(1)
+      MobileSegment({ labels: [tr("最近连接"), tr("局域网设备")],
+        selection: this.state.showsLanDevices ? 1 : 0, changed: (index: number) => {
+          if (index === 1) this.controller?.openNearbyDevices();
+          else this.controller?.closeNearbyDevices();
+        } })
+      if (this.state.showsLanDevices) {
+        this.LanDevices()
       } else {
-        Scroll() {
-          GridRow({ columns: { xs: 1, sm: 2, md: 3, lg: 4 }, breakpoints: { value: ['300vp', '564vp', '756vp'], reference: BreakpointsReference.ComponentSize }, gutter: 12 }) {
-            ForEach(this.visibleRecent(), (device: RecentDevice) => { GridCol() { this.RecentCard(device) } },
-              (device: RecentDevice) => JSON.stringify(device) + this.controller?.presence.online(device.id, this.controller?.now() ?? 0))
-          }.width('100%')
-        }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)
+        this.RecentConnections()
       }
     }.padding(16).width('100%').height('100%').backgroundColor(Color.White).borderRadius(18).border({ width: 0.5, color: MobileTheme.line })
+  }
+  @Builder
+  LanDevices() {
+    if (this.state.nearbyDevices.length === 0) {
+      Column() {
+        Text(tr("未发现设备。请确认对方在同一局域网并已启用 IP 直连。"))
+          .fontSize(14).fontColor(MobileTheme.secondary).textAlign(TextAlign.Center)
+      }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
+    } else {
+      Scroll() {
+        Column({ space: 4 }) {
+          ForEach(this.state.nearbyDevices, (endpoint: string) => {
+            Button(endpoint, { type: ButtonType.Normal })
+              .fontSize(15).fontColor(MobileTheme.blue).height(44).width('100%')
+              .backgroundColor(MobileTheme.background).borderRadius(12)
+              .onClick(() => this.controller?.selectNearbyDevice(endpoint))
+          }, (endpoint: string) => endpoint)
+        }.width('100%')
+      }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)
+    }
+  }
+  @Builder
+  RecentConnections() {
+    if (this.state.recent.length) {
+      Row() {
+        Blank()
+        Text(tr("{0} 台设备", [String(this.visibleRecent().length)])).fontSize(12).fontColor(MobileTheme.secondary)
+        Button(this.groupFilterLabel() + ' ▾', { type: ButtonType.Normal })
+          .fontSize(13).fontColor(MobileTheme.blue).backgroundColor(Color.Transparent)
+          .constraintSize({ maxWidth: '40%', minHeight: 44 }).margin({ left: 6 })
+          .accessibilityText(tr("分组") + ' · ' + this.groupFilterLabel())
+          .bindMenu(this.RecentFilterMenu())
+      }.width('100%')
+    }
+    if (this.state.recent.length === 0) {
+      Column() {
+        MobileIcon({ name: 'history', iconExtent: 34, color: '#B6B6BB' })
+        Text(tr("还没有连接记录")).fontSize(17).fontWeight(600).fontColor(MobileTheme.ink).margin({ top: 12, bottom: 8 })
+        Text(tr("成功连接后，这里会显示最近的远程设备。")).fontSize(13).lineHeight(19).fontColor(MobileTheme.secondary).textAlign(TextAlign.Center)
+      }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center).padding({ left: 6, right: 6 })
+    } else if (!this.visibleRecent().length) {
+      Text(tr("该分组暂无近期连接")).fontSize(14).fontColor(MobileTheme.secondary).layoutWeight(1)
+    } else {
+      Scroll() {
+        GridRow({ columns: { xs: 1, sm: 2, md: 3, lg: 4 }, breakpoints: { value: ['300vp', '564vp', '756vp'], reference: BreakpointsReference.ComponentSize }, gutter: 12 }) {
+          ForEach(this.visibleRecent(), (device: RecentDevice) => { GridCol() { this.RecentCard(device) } },
+            (device: RecentDevice) => JSON.stringify(device) + this.controller?.presence.online(device.id, this.controller?.now() ?? 0))
+        }.width('100%')
+      }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)
+    }
   }
   @Builder
   Home() {
@@ -658,22 +686,7 @@ struct Mobile {
   }
   @Builder
   DialogBody() {
-    if (this.state.modal === 'nearby') {
-      Column({ space: 8 }) {
-        this.SheetHeader(tr("附近的设备"))
-        if (this.state.nearbyDevices.length === 0) {
-          Text(tr("未发现设备。请确认对方在同一局域网并已启用 IP 直连。"))
-            .fontSize(14).fontColor(MobileTheme.secondary).width('100%')
-        } else {
-          ForEach(this.state.nearbyDevices, (endpoint: string) => {
-            Button(endpoint, { type: ButtonType.Normal })
-              .fontSize(15).fontColor(MobileTheme.blue).height(44).width('100%')
-              .backgroundColor(MobileTheme.background).borderRadius(12)
-              .onClick(() => this.controller?.selectNearbyDevice(endpoint))
-          }, (endpoint: string) => endpoint)
-        }
-      }.padding(20).width('100%')
-    } else if (this.state.modal === 'connecting') {
+    if (this.state.modal === 'connecting') {
       Column({ space: 14 }) {
         LoadingProgress().width(34).height(34).color(MobileTheme.blue)
         Text(tr("正在连接")).fontSize(20).fontWeight(600).fontColor(MobileTheme.ink)
