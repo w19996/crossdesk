@@ -227,39 +227,48 @@ struct Mobile {
     else if (this.selectedGroups.includes(group)) this.selectedGroups = this.selectedGroups.filter((name: string) => name !== group);
     else this.selectedGroups = this.selectedGroups.concat(group);
   }
+  private discoveredCard(endpoints: string[]): RecentDevice {
+    return this.state.recent.find((device: RecentDevice) => endpoints.includes(device.id)) ??
+      { id: endpoints[0], name: endpoints[0], platform: '', remember: false, preview: '', alias: '', groups: [] };
+  }
   @Builder
-  RecentCard(device: RecentDevice) {
+  DeviceCard(device: RecentDevice, online: boolean, endpoint: string = '') {
     Column() {
       Stack({ alignContent: Alignment.TopEnd }) {
         Text(device.platform === 'windows' ? 'Windows' : device.platform === 'macos' ? 'macOS' : device.platform === 'linux' ? 'Linux' : tr("远程电脑"))
           .fontSize(19).fontWeight(600).fontColor(Color.White).width('100%').height('100%').textAlign(TextAlign.Center)
         if (this.state.previews && device.preview) { Image(`file://${device.preview}`).objectFit(ImageFit.Cover).width('100%').height('100%') }
-        Button({ type: ButtonType.Normal }) {
-          Row({ space: 2 }) {
-            ForEach([0, 1, 2], () => {
-              Circle().width(2.5).height(2.5).fill($r('sys.color.font_primary'))
-            })
-          }.width(26).height(17).justifyContent(FlexAlign.Center)
-            .backgroundColor($r('sys.color.background_secondary'))
-            .border({ width: 0.75, radius: 9, color: $r('sys.color.comp_divider') })
-        }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
-          .accessibilityText(tr("更多操作")).onClick(() => this.recentActions(device.id))
+        if (!endpoint) {
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 2 }) {
+              ForEach([0, 1, 2], () => {
+                Circle().width(2.5).height(2.5).fill($r('sys.color.font_primary'))
+              })
+            }.width(26).height(17).justifyContent(FlexAlign.Center)
+              .backgroundColor($r('sys.color.background_secondary'))
+              .border({ width: 0.75, radius: 9, color: $r('sys.color.comp_divider') })
+          }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+            .accessibilityText(tr("更多操作")).onClick(() => this.recentActions(device.id))
+        }
       }.aspectRatio(16 / 9).width('100%').backgroundColor(device.platform === 'windows' ? '#316AB7' : device.platform === 'macos' ? '#8057B9' : device.platform === 'linux' ? '#AE642B' : '#677587')
       Column({ space: 4 }) {
         Text(device.alias || device.name || device.id).fontSize(12).fontWeight(600).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
-        if (device.groups.length) {
+        if (!endpoint && device.groups.length) {
           Text(device.groups.join(' · ')).fontSize(10).fontColor(MobileTheme.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         }
         Row({ space: 4 }) {
-          Text(device.id.includes(':') ? device.id : `ID ${device.id}`).fontSize(10).fontColor(MobileTheme.secondary).layoutWeight(1)
-          if (device.remember) { MobileIcon({ name: 'key', iconExtent: 11, color: MobileTheme.secondary }).accessibilityText(tr("已保存密码")) }
-          Text(device.id.includes(':') ? 'IP' : this.controller?.presence.online(device.id, this.controller?.now() ?? 0) ? tr("在线") : tr("离线")).fontSize(10)
-            .fontColor(this.controller?.presence.online(device.id, this.controller?.now() ?? 0) ? MobileTheme.green : MobileTheme.secondary)
+          Text(endpoint || (device.id.includes(':') ? device.id : `ID ${device.id}`)).fontSize(10).fontColor(MobileTheme.secondary).layoutWeight(1)
+          if (!endpoint && device.remember) { MobileIcon({ name: 'key', iconExtent: 11, color: MobileTheme.secondary }).accessibilityText(tr("已保存密码")) }
+          Text(online ? tr("在线") : device.id.includes(':') ? tr("未知") : tr("离线")).fontSize(10)
+            .fontColor(online ? MobileTheme.green : MobileTheme.secondary)
         }.width('100%')
       }.padding(9).width('100%')
     }.width('100%').backgroundColor(Color.White).border({ width: 0.5, color: MobileTheme.line }).borderRadius(14).clip(true)
-      .onClick(() => this.controller?.requestConnection(device.id))
-      .gesture(LongPressGesture().onAction(() => this.recentActions(device.id)))
+      .onClick(() => {
+        if (endpoint) this.controller?.selectNearbyDevice(endpoint);
+        else this.controller?.requestConnection(device.id);
+      })
+      .gesture(LongPressGesture().onAction(() => { if (!endpoint) this.recentActions(device.id); }))
   }
   @Builder
   Recent() {
@@ -285,13 +294,10 @@ struct Mobile {
       }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
     } else {
       Scroll() {
-        Column({ space: 4 }) {
-          ForEach(this.state.nearbyDevices, (endpoint: string) => {
-            Button(endpoint, { type: ButtonType.Normal })
-              .fontSize(15).fontColor(MobileTheme.blue).height(44).width('100%')
-              .backgroundColor(MobileTheme.background).borderRadius(12)
-              .onClick(() => this.controller?.selectNearbyDevice(endpoint))
-          }, (endpoint: string) => endpoint)
+        GridRow({ columns: { xs: 1, sm: 2, md: 3, lg: 4 }, breakpoints: { value: ['300vp', '564vp', '756vp'], reference: BreakpointsReference.ComponentSize }, gutter: 12 }) {
+          ForEach(this.state.nearbyDevices, (endpoints: string[]) => {
+            GridCol() { this.DeviceCard(this.discoveredCard(endpoints), true, endpoints[0]) }
+          }, (endpoints: string[]) => JSON.stringify(this.discoveredCard(endpoints)) + endpoints[0])
         }.width('100%')
       }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)
     }
@@ -320,8 +326,9 @@ struct Mobile {
     } else {
       Scroll() {
         GridRow({ columns: { xs: 1, sm: 2, md: 3, lg: 4 }, breakpoints: { value: ['300vp', '564vp', '756vp'], reference: BreakpointsReference.ComponentSize }, gutter: 12 }) {
-          ForEach(this.visibleRecent(), (device: RecentDevice) => { GridCol() { this.RecentCard(device) } },
-            (device: RecentDevice) => JSON.stringify(device) + this.controller?.presence.online(device.id, this.controller?.now() ?? 0))
+          ForEach(this.visibleRecent(), (device: RecentDevice) => {
+            GridCol() { this.DeviceCard(device, this.controller?.recentDeviceOnline(device.id) ?? false) }
+          }, (device: RecentDevice) => JSON.stringify(device) + this.controller?.recentDeviceOnline(device.id))
         }.width('100%')
       }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)
     }

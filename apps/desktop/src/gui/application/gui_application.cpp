@@ -1205,6 +1205,8 @@ struct GuiApplication::SlintUi {
   bool connection_dialog_gallery = false;
   bool portable_service_dialog_initialized = false;
   std::string recent_model_signature;
+  lan::DiscoveredDevices lan_devices;
+  std::set<std::string> online_lan_endpoints;
   gallery::PreviewResolutionDebouncer recent_preview_resolution;
   gallery::PreviewResolution recent_preview_size;
   std::unordered_map<std::string, slint::Image> recent_preview_images;
@@ -2774,14 +2776,12 @@ void GuiApplication::Tick() {
   TickLan();
   TickControllerTrust();
   if (LanAvailable()) {
-    if (auto discovered = lan_->TakeDiscoveredEndpoints()) {
-      std::vector<slint::SharedString> endpoints;
-      endpoints.reserve(discovered->size());
-      for (const auto& endpoint : *discovered)
-        endpoints.push_back(UiText(endpoint));
-      ui_->main->set_lan_discovered_endpoints(
-          std::make_shared<slint::VectorModel<slint::SharedString>>(
-              std::move(endpoints)));
+    if (auto devices = lan_->TakeDiscoveredDevices()) {
+      ui_->lan_devices = std::move(*devices);
+      ui_->online_lan_endpoints.clear();
+      for (const auto& endpoints : ui_->lan_devices)
+        ui_->online_lan_endpoints.insert(endpoints.begin(), endpoints.end());
+      ui_->recent_model_signature.clear();
     }
     const auto address = lan_->identity().settings().value("address", "");
     ui_->main->set_lan_listen_all(lan_->identity().listen_all());
@@ -2889,6 +2889,10 @@ void GuiApplication::Tick() {
         ui_->main->set_lan_access_warning(UiText(issue->error));
       }
     }
+  } else if (!ui_->lan_devices.empty()) {
+    ui_->lan_devices.clear();
+    ui_->online_lan_endpoints.clear();
+    ui_->recent_model_signature.clear();
   }
   const auto lan_message = lan_error_.rfind("ConnectionFailed", 0) == 0
                                ? std::string("ConnectionFailed")
@@ -3820,13 +3824,7 @@ void GuiApplication::SyncMainWindow() {
   }
   ui_->recent_model_signature = signature;
 
-  std::vector<ui::RecentConnection> model;
-  model.reserve(recent_connections_.size());
-  for (const auto& [_, connection] : recent_connections_) {
-    if (lan_mode != !connection.lan.address.empty()) continue;
-    if (!lan_mode &&
-        !ui_->gallery.MatchesGroup(connection.remote_id, ui_->recent_group_filter))
-      continue;
+  const auto make_recent_card = [&](const Thumbnail::RecentConnection& connection) {
     // Slint-generated scalar fields have no defaults. With no image,
     // has_thumbnail must remain false so the remote platform is rendered.
     ui::RecentConnection item{};
@@ -3840,8 +3838,9 @@ void GuiApplication::SyncMainWindow() {
         UiText(item.lan ? lan::FormatEndpoint(connection.lan.address,
                                               connection.lan.port)
                         : "");
-    item.online =
-        !item.lan && device_presence_cache_.IsOnline(connection.remote_id);
+    item.online = item.lan
+        ? ui_->online_lan_endpoints.count(std::string(item.endpoint)) != 0
+        : device_presence_cache_.IsOnline(connection.remote_id);
     item.connected = is_connected(connection.remote_id);
     item.platform = UiText(HostPlatformName(connection.platform));
     if (save_previews && !connection.image_path.empty()) {
@@ -3865,7 +3864,16 @@ void GuiApplication::SyncMainWindow() {
         item.has_thumbnail = true;
       }
     }
-    model.push_back(std::move(item));
+    return item;
+  };
+  std::vector<ui::RecentConnection> model;
+  model.reserve(recent_connections_.size());
+  for (const auto& [_, connection] : recent_connections_) {
+    if (lan_mode != !connection.lan.address.empty()) continue;
+    if (!lan_mode &&
+        !ui_->gallery.MatchesGroup(connection.remote_id, ui_->recent_group_filter))
+      continue;
+    model.push_back(make_recent_card(connection));
   }
   // LoadThumbnail already orders connections by last update time. Keep that
   // order within each presence group while placing online devices first.
@@ -3873,6 +3881,30 @@ void GuiApplication::SyncMainWindow() {
       model.begin(), model.end(),
       [](const ui::RecentConnection& connection) { return connection.online; });
   ui_->recent_model->set_vector(std::move(model));
+  std::map<std::string, const Thumbnail::RecentConnection*> lan_history;
+  for (const auto& [_, connection] : recent_connections_)
+    if (!connection.lan.address.empty())
+      lan_history.try_emplace(
+          lan::FormatEndpoint(connection.lan.address, connection.lan.port), &connection);
+  std::vector<ui::RecentConnection> discovered;
+  discovered.reserve(ui_->lan_devices.size());
+  for (const auto& endpoints : ui_->lan_devices) {
+    ui::RecentConnection card{};
+    card.display_name = UiText(endpoints.front());
+    for (const auto& endpoint : endpoints) {
+      if (const auto match = lan_history.find(endpoint); match != lan_history.end()) {
+        card = make_recent_card(*match->second);
+        break;
+      }
+    }
+    card.endpoint = UiText(endpoints.front());
+    card.remote_id = card.endpoint;
+    card.lan = card.online = true;
+    card.connected = false;
+    discovered.push_back(std::move(card));
+  }
+  ui_->main->set_lan_discovered_connections(
+      std::make_shared<slint::VectorModel<ui::RecentConnection>>(std::move(discovered)));
 }
 
 void GuiApplication::SyncConnectionDialog() {

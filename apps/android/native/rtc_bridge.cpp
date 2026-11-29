@@ -401,17 +401,26 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(isDomainEndpoint)(JNIEnv* env, 
 }
 extern "C" JNIEXPORT jobjectArray JNICALL JNI_METHOD(nearbyDevices)(
     JNIEnv* env, jclass, jboolean active) {
-  const auto endpoints = mobile_controller::PollNearbyDevices(active);
+  const auto devices = mobile_controller::PollNearbyDevices(active);
+  const auto array_class = env->FindClass("[Ljava/lang/String;");
+  if (!array_class) return nullptr;
   const auto string_class = env->FindClass("java/lang/String");
   if (!string_class) return nullptr;
-  auto result = env->NewObjectArray(static_cast<jsize>(endpoints.size()),
-                                    string_class, nullptr);
+  auto result = env->NewObjectArray(static_cast<jsize>(devices.size()),
+                                    array_class, nullptr);
   if (!result) return nullptr;
-  for (size_t i = 0; i < endpoints.size(); ++i) {
-    const auto endpoint = env->NewStringUTF(endpoints[i].c_str());
-    if (!endpoint) return nullptr;
-    env->SetObjectArrayElement(result, static_cast<jsize>(i), endpoint);
-    env->DeleteLocalRef(endpoint);
+  for (size_t i = 0; i < devices.size(); ++i) {
+    const auto& addresses = devices[i];
+    auto row = env->NewObjectArray(static_cast<jsize>(addresses.size()), string_class, nullptr);
+    if (!row) return nullptr;
+    for (size_t j = 0; j < addresses.size(); ++j) {
+      const auto endpoint = env->NewStringUTF(addresses[j].c_str());
+      if (!endpoint) return nullptr;
+      env->SetObjectArrayElement(row, static_cast<jsize>(j), endpoint);
+      env->DeleteLocalRef(endpoint);
+    }
+    env->SetObjectArrayElement(result, static_cast<jsize>(i), row);
+    env->DeleteLocalRef(row);
   }
   return result;
 }

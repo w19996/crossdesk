@@ -6,6 +6,7 @@ const ts = require(process.argv[2]), root = process.argv[3];
 const commands = [], events = [], timers = new Map(), intervals = new Map(); let timerId = 0, time = 100;
 const discoveryPolls = [];
 const nearbyEndpoint = '192.0.2.30:55129';
+const alternateEndpoint = '[fe80::30%3]:55129';
 let preferences = new Map(), secrets = new Map(), records = new Map(), saves = [], platforms = [];
 class Store {
   constructor(){this.directory='/private/mobile';}
@@ -38,7 +39,7 @@ function load(name){
       if(name==='libcrossdesk.so')return {default:{
         mobileCommand:s=>commands.push(JSON.parse(s)),mobilePoll:()=>JSON.stringify(events.splice(0)),
         mobileDirectEndpoint:(id,domainOnly)=>!domainOnly && id===nearbyEndpoint ? id : '',
-        mobileNearbyDevices:active=>{discoveryPolls.push(active);return active?[nearbyEndpoint]:[];}
+        mobileNearbyDevices:active=>{discoveryPolls.push(active);return active?[[nearbyEndpoint,alternateEndpoint]]:[];}
       }};
       if(name==='@kit.AbilityKit')return {bundleManager:{BundleFlag:{GET_BUNDLE_INFO_DEFAULT:0},getBundleInfoForSelfSync:()=>({versionName:'1.6.1'})}};
       if(name==='@kit.ArkUI')return {display:{getDefaultDisplaySync:()=>({width:1080,height:2400})},promptAction:{showToast(){}}};
@@ -59,7 +60,7 @@ function feed(c,event){events.push({session:c.session,...event});c.poll();}
   assert.equal(c.state.modal,'consent');await c.consent();await flush();
   assert(commands.some(c=>c.op==='start'));const start=commands.find(c=>c.op==='start');assert.equal(start.identity,'');
   c.openNearbyDevices();assert.equal(c.state.showsLanDevices,true);
-  assert.equal(c.state.modal,'');assert.equal(c.state.nearbyDevices[0],nearbyEndpoint);
+  assert.equal(c.state.modal,'');assert.equal(c.state.nearbyDevices[0][0],nearbyEndpoint);
   secrets.set(`password:${c.scope()}:${nearbyEndpoint}`,'legacy');
   c.selectNearbyDevice(nearbyEndpoint);
   assert.equal(c.state.modal,'password');assert.equal(c.state.remote,nearbyEndpoint);
@@ -75,6 +76,14 @@ function feed(c,event){events.push({session:c.session,...event});c.poll();}
   c.navigate('settings');assert.deepEqual(discoveryPolls,[true,false,true,false,true,false]);
   c.navigate('home');assert.deepEqual(discoveryPolls,[true,false,true,false,true,false,true]);
   c.closeNearbyDevices();
+  records.set(c.scope(),[{id:alternateEndpoint,groups:[]}]);
+  c.history();
+  assert.equal(c.state.showsLanDevices,false);
+  assert.equal(c.recentDeviceOnline(alternateEndpoint),true);
+  assert.equal(c.recentDeviceOnline('192.0.2.30:52888'),false);
+  c.background();assert.equal(c.recentDeviceOnline(alternateEndpoint),false);
+  c.resume();await flush();assert.equal(c.recentDeviceOnline(alternateEndpoint),true);
+  records.delete(c.scope());c.history();
   feed(c,{type:'identity',identity:'123456789@secret'});await flush();
   assert.equal(secrets.get('identity:api.crossdesk.cn:9099'),'123456789@secret');
   feed(c,{type:'identity',identity:'123456789'});await flush();

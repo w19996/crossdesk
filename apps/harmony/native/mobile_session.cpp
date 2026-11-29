@@ -511,7 +511,7 @@ std::string MobileDirectEndpoint(const std::string& input, bool domain_only) {
   return mobile_controller::DirectConnection::Endpoint(input);
 }
 
-std::vector<std::string> MobileNearbyDevices(bool active) {
+std::vector<std::vector<std::string>> MobileNearbyDevices(bool active) {
   return mobile_controller::PollNearbyDevices(active);
 }
 std::string MobileTrustInfo(const std::string& seed, const std::string& device_id) {

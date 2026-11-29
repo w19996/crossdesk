@@ -1,5 +1,6 @@
 #include "mobile_direct_connection.h"
 
+#include <asio/io_context.hpp>
 #include <chrono>
 #include <cstdio>
 #include <thread>
@@ -19,7 +20,7 @@ struct NearbyReceiver {
 };
 }
 
-std::vector<std::string> PollNearbyDevices(bool active) {
+std::vector<std::vector<std::string>> PollNearbyDevices(bool active) {
   // The platform bridge polls and resets from the same UI thread.
   thread_local std::unique_ptr<NearbyReceiver> receiver;
   if (!active) {

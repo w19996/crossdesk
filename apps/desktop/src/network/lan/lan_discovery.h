@@ -1,7 +1,6 @@
 #ifndef _LAN_DISCOVERY_H_
 #define _LAN_DISCOVERY_H_
 
-#include <asio/io_context.hpp>
 #include <map>
 #include <memory>
 #include <string>
@@ -9,7 +8,12 @@
 
 #include "lan_identity.h"
 
+namespace asio { class io_context; }
+
 namespace crossdesk::lan {
+// Each entry contains one device's observed endpoints, preferred address first.
+using DiscoveredDevices = std::vector<std::vector<std::string>>;
+
 // Refresh and poll on the same thread. Sockets use nonblocking I/O.
 class Discovery {
  public:
@@ -19,7 +23,7 @@ class Discovery {
   // Keys are the active TCP bind addresses, with their actual bound ports.
   void Refresh(const std::vector<Interface>& interfaces,
                const std::map<std::string, unsigned>& listeners);
-  std::vector<std::string> Poll();
+  DiscoveredDevices Poll();
 
  private:
   struct Impl;

@@ -1,5 +1,6 @@
 #include "lan_discovery.h"
 
+#include <asio/io_context.hpp>
 #include <asio/ip/multicast.hpp>
 #include <asio/ip/network_v4.hpp>
 #include <asio/ip/network_v6.hpp>
@@ -258,7 +259,7 @@ void Discovery::Refresh(const std::vector<Interface>& interfaces,
   }
 }
 
-std::vector<std::string> Discovery::Poll() {
+DiscoveredDevices Discovery::Poll() {
   auto& state = *impl_;
   const auto now = Clock::now();
   for (auto it = state.peers.begin(); it != state.peers.end();) {
@@ -269,15 +270,23 @@ std::vector<std::string> Discovery::Poll() {
   }
   state.Receive(state.ipv4, now);
   state.Receive(state.ipv6, now);
-  std::vector<std::string> endpoints;
-  endpoints.reserve(state.peers.size());
-  std::set<InstanceId> listed;
+  DiscoveredDevices devices;
+  devices.reserve(state.peers.size());
+  std::map<InstanceId, size_t> indices;
   // Address order puts IPv4 first. Keep other addresses in the cache so
   // another address can take its place when the preferred one expires.
   for (const auto& [address, peer] : state.peers) {
-    if (peer.instance && !listed.insert(*peer.instance).second) continue;
-    endpoints.push_back(FormatEndpoint(NumericAddress(address), peer.port));
+    auto endpoint = FormatEndpoint(NumericAddress(address), peer.port);
+    if (peer.instance) {
+      const auto [entry, inserted] = indices.emplace(*peer.instance, devices.size());
+      if (!inserted) {
+        devices[entry->second].push_back(std::move(endpoint));
+        continue;
+      }
+    }
+    devices.emplace_back();
+    devices.back().push_back(std::move(endpoint));
   }
-  return endpoints;
+  return devices;
 }
 }  // namespace crossdesk::lan

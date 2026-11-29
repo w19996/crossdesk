@@ -91,8 +91,8 @@ class SessionManager {
   void ResetPassword();
   void SetPassword(std::string password);
   bool listening() const { return !listeners_.empty(); }
-  std::optional<std::vector<std::string>> TakeDiscoveredEndpoints() {
-    return transport_.TakeDiscoveredEndpoints();
+  std::optional<DiscoveredDevices> TakeDiscoveredDevices() {
+    return transport_.TakeDiscoveredDevices();
   }
   struct ListenerIssue {
     std::string address;

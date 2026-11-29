@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "lan_identity.h"
+#include "lan_discovery.h"
 
 namespace crossdesk::lan {
 // One network thread; callbacks enqueue bounded value events for the UI-owned
@@ -49,7 +49,7 @@ class Transport {
   std::vector<Event> Poll();
   void RefreshDiscovery(std::map<std::string, unsigned> listeners);
   void StopDiscovery();
-  std::optional<std::vector<std::string>> TakeDiscoveredEndpoints();
+  std::optional<DiscoveredDevices> TakeDiscoveredDevices();
   void Shutdown();
   struct Channel {
     uint64_t id = 0, listener = 0;

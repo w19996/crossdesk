@@ -1,6 +1,5 @@
 #include "lan_transport.h"
 
-#include "lan_discovery.h"
 #include "lan_mdns.h"
 
 #include <asio/thread_pool.hpp>
@@ -261,7 +260,7 @@ struct Transport::Impl {
   std::mutex event_mutex;
   std::vector<Event> events;
   std::unique_ptr<Discovery> discovery;
-  std::vector<std::string> discovered_endpoints;
+  DiscoveredDevices discovered_devices;
   bool discovery_changed = false;
   Impl() {
     Tick();
@@ -305,10 +304,10 @@ struct Transport::Impl {
     timer.async_wait([this](const Error& error) {
       if (error || stopping) return;
       if (discovery) {
-        auto endpoints = discovery->Poll();
+        auto devices = discovery->Poll();
         std::lock_guard lock(event_mutex);
-        if (endpoints != discovered_endpoints) {
-          discovered_endpoints = std::move(endpoints);
+        if (devices != discovered_devices) {
+          discovered_devices = std::move(devices);
           discovery_changed = true;
         }
       }
@@ -1006,10 +1005,10 @@ void Transport::RefreshDiscovery(std::map<std::string, unsigned> listeners) {
 void Transport::StopDiscovery() {
   asio::post(impl_->io, [this] { impl_->discovery.reset(); });
 }
-std::optional<std::vector<std::string>> Transport::TakeDiscoveredEndpoints() {
+std::optional<DiscoveredDevices> Transport::TakeDiscoveredDevices() {
   std::lock_guard lock(impl_->event_mutex);
   if (!std::exchange(impl_->discovery_changed, false)) return std::nullopt;
-  return impl_->discovered_endpoints;
+  return impl_->discovered_devices;
 }
 void Transport::Shutdown() {
   if (!impl_ || impl_->stopping.exchange(true)) return;

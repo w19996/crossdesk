@@ -25,8 +25,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static cn.crossdesk.mobile.MobileUi.*;
@@ -68,6 +70,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private TextView clearPreviewsButton,previewCleanupError;
     private AlertDialog previewDialog;
     private final java.util.List<Runnable> previewCards=new java.util.ArrayList<>();
+    private final List<Runnable> lanPreviewCards = new ArrayList<>();
     private final Runnable previewChanged=this::renderPreviews;
     private NativeSession session, signaling;
     private final android.net.ConnectivityManager.NetworkCallback signalingNetwork =
@@ -97,21 +100,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private SegmentedControl homeDeviceTabs;
     private LinearLayout historyPanel;
     private FrameLayout nearbyPanel;
-    private ArrayAdapter<String> nearbyAdapter;
+    private LinearLayout nearbyGrid;
+    private TextView nearbyEmpty;
     private WifiManager.MulticastLock nearbyMulticast;
-    private boolean showsLanDevices, nearbyDiscoveryActive;
-    private String[] discoveredEndpoints = new String[0];
+    private boolean showsLanDevices, nearbyDiscoveryActive, hasRecentIpConnections;
+    private String[][] discoveredDevices = new String[0][];
+    private final Set<String> onlineLanEndpoints = new HashSet<>();
     private final Runnable pollNearbyDevices = new Runnable() {
         @Override public void run() {
             if (!nearbyDiscoveryActive) return;
-            String[] endpoints = NativeSession.nearbyDevices(true);
-            if (!Arrays.equals(discoveredEndpoints, endpoints)) {
-                discoveredEndpoints = endpoints;
-                nearbyAdapter.setNotifyOnChange(false);
-                nearbyAdapter.clear();
-                nearbyAdapter.addAll(endpoints);
-                nearbyAdapter.notifyDataSetChanged();
-            }
+            updateDiscoveredDevices(NativeSession.nearbyDevices(true));
             mainHandler.postDelayed(this, 1000);
         }
     };
@@ -171,14 +169,14 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             else motion=navigatingBack||nextPage.equals("home")?PageHost.Motion.POP:PageHost.Motion.PUSH;
         }
         stopNearbyDiscovery();
-        homeDeviceTabs=null;historyPanel=null;nearbyPanel=null;nearbyAdapter=null;
+        homeDeviceTabs=null;historyPanel=null;nearbyPanel=null;nearbyGrid=null;nearbyEmpty=null;
         if(root!=null)hideKeyboard();page=nextPage;
         // Remote controls own the IME inset. Android 11–14 otherwise also resize
         // the content, unlike Android 15's enforced edge-to-edge layout.
         if(android.os.Build.VERSION.SDK_INT>=30&&android.os.Build.VERSION.SDK_INT<35)getWindow().setDecorFitsSystemWindows(!dark);
         signalBadge=null;identitySummary=null;announcementBadge=null;announcementView=null;announcementRefresh=null;
         settingsUpdateDot=null;aboutUpdateDot=null;settingsUpdateButton=null;aboutUpdateRow=null;aboutUpdateLabel=null;
-        previewSwitch=null;clearPreviewsButton=null;previewCleanupError=null;previewCards.clear();recentGrid=null;
+        previewSwitch=null;clearPreviewsButton=null;previewCleanupError=null;previewCards.clear();lanPreviewCards.clear();recentGrid=null;
         canvas=new FrameLayout(this);canvas.setBackgroundColor(dark?Color.BLACK:BACKGROUND);
         safeArea=new FrameLayout(this);canvas.addView(safeArea,new FrameLayout.LayoutParams(-1,-1));
         root=ui.pageColumn(dark?0:nextPage.equals("home")?1200:720);
@@ -314,6 +312,14 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         historyPanel = column();
         devices.addView(historyPanel, new LinearLayout.LayoutParams(-1, 0, 1));
         JSONArray records = history.list(serverKey());
+        hasRecentIpConnections = false;
+        for (int i = 0; i < records.length(); i++) {
+            JSONObject item = records.optJSONObject(i);
+            if (item != null && item.optString("id").contains(":")) {
+                hasRecentIpConnections = true;
+                break;
+            }
+        }
         recentPresence.watch(records, android.os.SystemClock.elapsedRealtime());
         LinearLayout heading = row();
         heading.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
@@ -334,7 +340,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             ui.gap(historyPanel, 8);ScrollView scroll=new ScrollView(this);historyPanel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));recentGrid=column();scroll.addView(recentGrid);
             recentGrid.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
                 int width=right-left;if(width<=0)return;
-                int columns=width<dp(300)?1:Math.max(2,Math.min(4,(width+dp(12))/dp(192)));
+                int columns=deviceColumns(width);
                 if(columns!=recentColumns){recentColumns=columns;view.post(()->{if(view==recentGrid)renderRecentConnections();});}
             });renderRecentConnections();
         }
@@ -380,7 +386,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             TextView empty=text(L10n.tr("该分组暂无近期连接"),14,false);
             empty.setGravity(Gravity.CENTER);empty.setTextColor(SECONDARY);recentGrid.addView(empty,ui.size(-1,72));
         }
-        for(int i=0;i<records.length();i+=recentColumns){LinearLayout line=row();line.setGravity(Gravity.TOP);recentGrid.addView(line);for(int j=i;j<i+recentColumns;j++){View card=j<records.length()?recentCard(records.optJSONObject(j)):new View(this);LinearLayout.LayoutParams cell=new LinearLayout.LayoutParams(0,-2,1);if(j>i)cell.setMarginStart(dp(12));line.addView(card,cell);}ui.gap(recentGrid,12);}
+        final JSONArray visible = records;
+        addDeviceCards(recentGrid, recentColumns, visible.length(),
+                index -> deviceCard(visible.optJSONObject(index), null));
     }
     private String recentGroupLabel(String filter) {
         if (filter == null) return L10n.tr("全部设备");
@@ -419,40 +427,59 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 renderRecentConnections();
             }).show();
     }
-    private View recentCard(JSONObject item){
-        if(item==null)return new View(this);String id=item.optString("id"),platform=item.optString("platform");
+    private View deviceCard(JSONObject item, String endpoint) {
+        if (item == null && endpoint == null) return new View(this);
+        boolean discovered = endpoint != null;
+        String id = discovered ? endpoint : item.optString("id");
+        String platform = item == null ? "" : item.optString("platform");
+        boolean ip = id.contains(":");
+        boolean remembered = !discovered && item.optBoolean("remember");
         LinearLayout card=column();ui.card(card,14);FrameLayout preview=new FrameLayout(this){@Override protected void onMeasure(int w,int h){super.onMeasure(w,MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w)*9/16,MeasureSpec.EXACTLY));}};
         int color=platform.equals("windows")?0xFF316AB7:platform.equals("macos")?0xFF8057B9:platform.equals("linux")?0xFFAE642B:0xFF677587;preview.setBackgroundColor(color);
         TextView label=text(platform.equals("windows")?"Windows":platform.equals("macos")?"macOS":platform.equals("linux")?"Linux":L10n.tr("远程电脑"),19,true);label.setGravity(Gravity.CENTER);label.setTextColor(Color.WHITE);preview.addView(label,new FrameLayout.LayoutParams(-1,-1));card.addView(preview,ui.size(-1,80));
-        ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);image.setVisibility(View.GONE);image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);preview.addView(image,new FrameLayout.LayoutParams(-1,-1));
-        String server=serverKey();Runnable load=()->{if(!image.isAttachedToWindow())return;Object binding=new Object();image.setTag(binding);image.setImageDrawable(null);image.setVisibility(View.GONE);label.setVisibility(View.VISIBLE);
-            previews.load(server,id,bitmap->{if(image.getTag()!=binding||!image.isAttachedToWindow()){if(bitmap!=null)bitmap.recycle();return;}if(bitmap!=null){image.setImageBitmap(bitmap);image.setVisibility(View.VISIBLE);label.setVisibility(View.GONE);}});};previewCards.add(load);image.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){public void onViewAttachedToWindow(View view){load.run();}public void onViewDetachedFromWindow(View view){image.setTag(null);}});if(image.isAttachedToWindow())load.run();
-        Runnable actions=()->showRecentActions(server,item);
-        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
-        GradientDrawable capsule = ui.background(dark ? INK : BACKGROUND, 9);
-        capsule.setStroke(Math.max(1, dp(0.75f)), dark ? 0xFF434348 : LINE);
-        ImageButton more = new ImageButton(this);
-        more.setImageResource(R.drawable.ic_more_horizontal);
-        more.setScaleType(ImageView.ScaleType.CENTER);
-        more.setBackground(new InsetDrawable(capsule, dp(9), dp(13.5f), dp(9), dp(13.5f)));
-        more.setPadding(0, 0, 0, 0);
-        more.setColorFilter(dark ? Color.WHITE : INK);
-        more.setContentDescription(L10n.tr("更多操作"));
-        more.setOnClickListener(v -> actions.run());
-        preview.addView(more, new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP | Gravity.END));
-        String title=RecentConnections.displayName(item);
+        String server = serverKey();
+        if (item != null) {
+            ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);image.setVisibility(View.GONE);image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);preview.addView(image,new FrameLayout.LayoutParams(-1,-1));
+            String previewId = item.optString("id");
+            Runnable load=()->{if(!image.isAttachedToWindow())return;Object binding=new Object();image.setTag(binding);image.setImageDrawable(null);image.setVisibility(View.GONE);label.setVisibility(View.VISIBLE);
+                previews.load(server,previewId,bitmap->{if(image.getTag()!=binding||!image.isAttachedToWindow()){if(bitmap!=null)bitmap.recycle();return;}if(bitmap!=null){image.setImageBitmap(bitmap);image.setVisibility(View.VISIBLE);label.setVisibility(View.GONE);}});};
+            (discovered ? lanPreviewCards : previewCards).add(load);
+            image.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){public void onViewAttachedToWindow(View view){load.run();}public void onViewDetachedFromWindow(View view){image.setTag(null);}});if(image.isAttachedToWindow())load.run();
+        }
+        if (!discovered) {
+            Runnable actions=()->showRecentActions(server,item);
+            boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                    == Configuration.UI_MODE_NIGHT_YES;
+            GradientDrawable capsule = ui.background(dark ? INK : BACKGROUND, 9);
+            capsule.setStroke(Math.max(1, dp(0.75f)), dark ? 0xFF434348 : LINE);
+            ImageButton more = new ImageButton(this);
+            more.setImageResource(R.drawable.ic_more_horizontal);
+            more.setScaleType(ImageView.ScaleType.CENTER);
+            more.setBackground(new InsetDrawable(capsule, dp(9), dp(13.5f), dp(9), dp(13.5f)));
+            more.setPadding(0, 0, 0, 0);
+            more.setColorFilter(dark ? Color.WHITE : INK);
+            more.setContentDescription(L10n.tr("更多操作"));
+            more.setOnClickListener(v -> actions.run());
+            preview.addView(more, new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP | Gravity.END));
+        }
+        String title = item == null ? id : RecentConnections.displayName(item);
         LinearLayout caption=column();caption.setPadding(dp(9),dp(9),dp(9),dp(9));TextView name=text(title,12,true);name.setSingleLine();name.setEllipsize(TextUtils.TruncateAt.END);caption.addView(name);ui.gap(caption,4);
-        Set<String> groups=RecentConnections.groups(item);
+        Set<String> groups = discovered ? java.util.Collections.emptySet() : RecentConnections.groups(item);
         if(!groups.isEmpty()){
             TextView groupNames=text(TextUtils.join(" · ",groups),10,false);groupNames.setTextColor(SECONDARY);
             groupNames.setSingleLine();groupNames.setEllipsize(TextUtils.TruncateAt.END);caption.addView(groupNames);
         }
         LinearLayout details=row();TextView detail=text(id.contains(":") ? id : "ID "+id,10,false);detail.setTypeface(Typeface.create("sans-serif",Typeface.NORMAL));detail.setTextColor(SECONDARY);detail.setSingleLine();detail.setEllipsize(TextUtils.TruncateAt.END);details.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
-        if(item.optBoolean("remember")){View key=ui.icon("key",SECONDARY);key.setContentDescription(L10n.tr("已保存密码"));LinearLayout.LayoutParams keySize=ui.size(10,10);keySize.leftMargin=dp(4);details.addView(key,keySize);}
-        boolean online=recentPresence.isOnline(id,android.os.SystemClock.elapsedRealtime());String availability=id.contains(":")?"IP":online?L10n.tr("在线"):L10n.tr("离线");TextView presence=text(availability,10,true);presence.setSingleLine();presence.setTextColor(online?GREEN:SECONDARY);LinearLayout.LayoutParams presenceSize=ui.size(-2,-2);presenceSize.leftMargin=dp(5);details.addView(presence,presenceSize);caption.addView(details);card.addView(caption);
-        card.setContentDescription(L10n.tr("连接 ")+title+"，ID "+id+(item.optBoolean("remember")?L10n.tr("，已保存密码"):"")+"，"+availability);card.setClickable(true);card.setFocusable(true);card.setOnClickListener(v->promptConnection(id));
-        card.setOnLongClickListener(v->{actions.run();return true;});return card;
+        if(remembered){View key=ui.icon("key",SECONDARY);key.setContentDescription(L10n.tr("已保存密码"));LinearLayout.LayoutParams keySize=ui.size(10,10);keySize.leftMargin=dp(4);details.addView(key,keySize);}
+        boolean online = discovered || (ip ? onlineLanEndpoints.contains(id)
+                : recentPresence.isOnline(id, android.os.SystemClock.elapsedRealtime()));
+        String availability = L10n.tr(online ? "在线" : ip ? "未知" : "离线");
+        TextView presence=text(availability,10,true);presence.setSingleLine();presence.setTextColor(online?GREEN:SECONDARY);LinearLayout.LayoutParams presenceSize=ui.size(-2,-2);presenceSize.leftMargin=dp(5);details.addView(presence,presenceSize);caption.addView(details);card.addView(caption);
+        card.setContentDescription(L10n.tr("连接 ")+title+"，"+(ip ? id : "ID "+id)+(remembered?L10n.tr("，已保存密码"):"")+"，"+availability);
+        card.setClickable(true);card.setFocusable(true);
+        card.setOnClickListener(v -> { if (discovered) connectDiscoveredDevice(id); else promptConnection(id); });
+        if (!discovered) card.setOnLongClickListener(v -> { showRecentActions(server, item); return true; });
+        return card;
     }
     private void showRecentActions(String server, JSONObject item) {
         String id = item.optString("id");
@@ -529,26 +556,79 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private FrameLayout createLanDevicesPanel() {
         FrameLayout panel = new FrameLayout(this);
-        ListView list = new ListView(this);
-        TextView empty = text(L10n.tr("未发现设备。请确认对方在同一局域网并已启用 IP 直连。"), 14, false);
-        empty.setTextColor(SECONDARY);
-        empty.setGravity(Gravity.CENTER);
-        empty.setPadding(dp(12), 0, dp(12), 0);
-        panel.addView(list, new FrameLayout.LayoutParams(-1, -1));
-        panel.addView(empty, new FrameLayout.LayoutParams(-1, -1));
-        list.setEmptyView(empty);
-        nearbyAdapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
-        list.setAdapter(nearbyAdapter);
-        list.setOnItemClickListener((parent, view, position, rowId) -> {
-            String endpoint = nearbyAdapter.getItem(position);
-            if (endpoint == null || session != null || passwordDialog != null) return;
-            hideKeyboard();
-            remote.setText(endpoint);
-            expectedHostKey = "";
-            // Numeric history credentials lack an authenticated host key.
-            passwordSheet(endpoint, "", history.remembersPassword(serverKey(), endpoint));
+        ScrollView scroll = new ScrollView(this);
+        nearbyGrid = column();
+        scroll.addView(nearbyGrid);
+        panel.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        nearbyEmpty = text(L10n.tr("未发现设备。请确认对方在同一局域网并已启用 IP 直连。"), 14, false);
+        nearbyEmpty.setTextColor(SECONDARY);
+        nearbyEmpty.setGravity(Gravity.CENTER);
+        nearbyEmpty.setPadding(dp(12), 0, dp(12), 0);
+        panel.addView(nearbyEmpty, new FrameLayout.LayoutParams(-1, -1));
+        nearbyGrid.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left != oldRight - oldLeft)
+                view.post(() -> { if (view == nearbyGrid) renderLanDevices(); });
         });
         return panel;
+    }
+    private int deviceColumns(int width) {
+        return width < dp(300) ? 1 : Math.max(2, Math.min(4, (width + dp(12)) / dp(192)));
+    }
+    private void addDeviceCards(LinearLayout grid, int columns, int count,
+                                java.util.function.IntFunction<View> cardAt) {
+        for (int i = 0; i < count; i += columns) {
+            LinearLayout line = row();
+            line.setGravity(Gravity.TOP);
+            grid.addView(line);
+            for (int j = i; j < i + columns; j++) {
+                View card = j < count ? cardAt.apply(j) : new View(this);
+                LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
+                if (j > i) cell.setMarginStart(dp(12));
+                line.addView(card, cell);
+            }
+            ui.gap(grid, 12);
+        }
+    }
+    private void renderLanDevices() {
+        nearbyEmpty.setVisibility(discoveredDevices.length == 0 ? View.VISIBLE : View.GONE);
+        nearbyGrid.removeAllViews();
+        lanPreviewCards.clear();
+        if (discoveredDevices.length == 0) return;
+        Map<String, JSONObject> recent = new HashMap<>();
+        JSONArray records = history.list(serverKey());
+        for (int i = 0; i < records.length(); i++) {
+            JSONObject item = records.optJSONObject(i);
+            if (item != null) recent.putIfAbsent(item.optString("id"), item);
+        }
+        addDeviceCards(nearbyGrid, deviceColumns(nearbyGrid.getWidth()), discoveredDevices.length, index -> {
+            String[] endpoints = discoveredDevices[index];
+            JSONObject match = null;
+            for (String endpoint : endpoints) {
+                match = recent.get(endpoint);
+                if (match != null) break;
+            }
+            return deviceCard(match, endpoints[0]);
+        });
+    }
+    private void updateDiscoveredDevices(String[][] devices) {
+        if (Arrays.deepEquals(discoveredDevices, devices)) return;
+        discoveredDevices = devices;
+        Set<String> endpoints = new HashSet<>();
+        for (String[] addresses : devices) java.util.Collections.addAll(endpoints, addresses);
+        if (!onlineLanEndpoints.equals(endpoints)) {
+            onlineLanEndpoints.clear();
+            onlineLanEndpoints.addAll(endpoints);
+            if (hasRecentIpConnections) renderRecentConnections();
+        }
+        if (showsLanDevices) renderLanDevices();
+    }
+    private void connectDiscoveredDevice(String endpoint) {
+        if (session != null || passwordDialog != null) return;
+        hideKeyboard();
+        remote.setText(endpoint);
+        expectedHostKey = "";
+        // Discovery does not authenticate a host, so ask for its password.
+        passwordSheet(endpoint, "", history.remembersPassword(serverKey(), endpoint));
     }
     private void showDeviceTab(boolean lan) {
         if (homeDeviceTabs == null) return;
@@ -557,11 +637,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         homeDeviceTabs.setSelection(lan ? 1 : 0);
         historyPanel.setVisibility(lan ? View.GONE : View.VISIBLE);
         nearbyPanel.setVisibility(lan ? View.VISIBLE : View.GONE);
-        if (lan) startNearbyDiscovery();
+        if (lan) renderLanDevices();
+        if (lan || hasRecentIpConnections) startNearbyDiscovery();
         else stopNearbyDiscovery();
     }
     private void startNearbyDiscovery() {
-        if (nearbyDiscoveryActive || !foreground || !showsLanDevices || nearbyAdapter == null ||
+        if (nearbyDiscoveryActive || !foreground || nearbyGrid == null ||
+                (!showsLanDevices && !hasRecentIpConnections) ||
                 !preferences.getBoolean("networkConsent", false)) return;
         WifiManager wifi = getApplicationContext().getSystemService(WifiManager.class);
         if (wifi != null) {
@@ -578,8 +660,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         NativeSession.nearbyDevices(false);
         if (nearbyMulticast != null) nearbyMulticast.release();
         nearbyMulticast = null;
-        discoveredEndpoints = new String[0];
-        nearbyAdapter.clear();
+        updateDiscoveredDevices(new String[0][]);
     }
     private void promptConnection(String id){
         if (session != null || (passwordDialog != null && passwordDialog.isShowing()) ||
@@ -601,7 +682,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void consent(Runnable accepted){
         if(privacyDialog!=null&&privacyDialog.isShowing())return;
         Dialog dialog=new PrivacyConsentDialog(this,ui,()->{
-            preferences.edit().putBoolean("networkConsent",true).apply();appUpdates.setEnabled(foreground);renderSignaling();ensureSignaling();accepted.run();
+            preferences.edit().putBoolean("networkConsent",true).apply();appUpdates.setEnabled(foreground);renderSignaling();ensureSignaling();startNearbyDiscovery();accepted.run();
         });
         privacyDialog=dialog;dialog.setOnDismissListener(d->{if(privacyDialog==dialog)privacyDialog=null;});dialog.show();
     }
@@ -764,6 +845,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(clearPreviewsButton!=null){clearPreviewsButton.setText(previews.cleaning?L10n.tr("正在清除…"):L10n.tr("清除预览图"));clearPreviewsButton.setEnabled(!previews.cleaning);}
         if(previewCleanupError!=null){previewCleanupError.setText(previews.cleanupError);previewCleanupError.setVisibility(previews.cleanupError.isEmpty()?View.GONE:View.VISIBLE);}
         for(Runnable card:previewCards)card.run();
+        for(Runnable card:lanPreviewCards)card.run();
     }
     private void capturePreviewIfNeeded(){
         if(!ready||video==null||previewCapture==null||previewCopying||!previews.current(previewCapture))return;

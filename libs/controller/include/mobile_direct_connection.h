@@ -16,9 +16,9 @@
 
 namespace crossdesk::mobile_controller {
 
-// Poll from the foreground UI thread while the nearby-devices list is open.
-// Passing false drops all multicast memberships and cached endpoints.
-std::vector<std::string> PollNearbyDevices(bool active);
+// Poll from the foreground UI thread. Each device contains its observed
+// endpoints in preference order. Passing false clears the receiver.
+std::vector<std::vector<std::string>> PollNearbyDevices(bool active);
 
 // A controller borrows the platform's stream-configured peer for one outgoing
 // session. Start/Stop run on the platform RTC queue. Status is callback-safe.

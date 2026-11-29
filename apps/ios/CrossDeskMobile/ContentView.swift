@@ -206,7 +206,7 @@ private struct ConnectionHomeView: View {
     @State private var groupDevice: RecentConnection?
     @State private var groupToDelete: (name: String, history: ConnectionHistory)?
     @State private var showsLanDevices = false
-    @State private var nearbyDevices: [String] = []
+    @State private var nearbyDevices: [[String]] = []
 
     private let connectionAccent = Color(red: 0.18, green: 0.48, blue: 0.86)
     private let connectionAccentEnd = Color(red: 0.12, green: 0.38, blue: 0.78)
@@ -216,7 +216,15 @@ private struct ConnectionHomeView: View {
     }
 
     private var nearbyDiscoveryActive: Bool {
-        showsLanDevices && scenePhase == .active && session.hasNetworkConsent && !session.isConnecting
+        scenePhase == .active && session.hasNetworkConsent && !session.isConnecting
+            && (showsLanDevices || session.recentConnections.contains { $0.remoteID.contains(":") })
+    }
+
+    private func isRecentOnline(_ connection: RecentConnection) -> Bool {
+        if connection.remoteID.contains(":") {
+            return nearbyDevices.contains { $0.contains(connection.remoteID) }
+        }
+        return session.isRecentConnectionOnline(connection)
     }
 
     private var groupedRemoteID: Binding<String> {
@@ -264,8 +272,8 @@ private struct ConnectionHomeView: View {
                 return groupFilter.isEmpty ? entry.element.groups.isEmpty : entry.element.groups.contains(groupFilter)
             }
             .sorted { lhs, rhs in
-                let lhsOnline = session.isRecentConnectionOnline(lhs.element)
-                let rhsOnline = session.isRecentConnectionOnline(rhs.element)
+                let lhsOnline = isRecentOnline(lhs.element)
+                let rhsOnline = isRecentOnline(rhs.element)
                 if lhsOnline != rhsOnline { return lhsOnline }
                 return lhs.offset < rhs.offset
             }
@@ -605,7 +613,7 @@ private struct ConnectionHomeView: View {
             .disabled(session.isConnecting)
 
             if showsLanDevices {
-                lanDevicesPanel
+                lanDevicesPanel(windowWidth: windowWidth)
             } else {
                 if !session.recentConnections.isEmpty {
                     HStack {
@@ -630,7 +638,7 @@ private struct ConnectionHomeView: View {
     }
 
     @ViewBuilder
-    private var lanDevicesPanel: some View {
+    private func lanDevicesPanel(windowWidth: CGFloat) -> some View {
         if nearbyDevices.isEmpty {
             Text(NSLocalizedString("未发现设备。请确认对方在同一局域网并已启用 IP 直连。", comment: ""))
                 .font(.footnote)
@@ -639,19 +647,22 @@ private struct ConnectionHomeView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(nearbyDevices, id: \.self) { endpoint in
-                        Button {
-                            presentPasswordPrompt(for: endpoint, discovered: true)
-                        } label: {
-                            Text(endpoint)
-                                .font(.callout.monospaced())
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                .contentShape(Rectangle())
+                LazyVGrid(columns: recentConnectionColumns(windowWidth: windowWidth), spacing: 12) {
+                    ForEach(nearbyDevices, id: \.self) { endpoints in
+                        if let endpoint = endpoints.first {
+                            let match = session.recentConnections.first { endpoints.contains($0.remoteID) }
+                            let card = match ?? RecentConnection(
+                                remoteID: endpoint, displayName: endpoint, lastConnectedAt: .distantPast,
+                                remembersPassword: false, thumbnailFileName: nil)
+                            RecentConnectionCard(connection: card,
+                                                 thumbnail: match.flatMap { session.thumbnailImage(for: $0) },
+                                                 online: true, discoveredEndpoint: endpoint,
+                                                 connect: { presentPasswordPrompt(for: endpoint, discovered: true) })
+                                .disabled(session.isConnecting)
                         }
-                        .disabled(session.isConnecting)
                     }
                 }
+                .padding(.bottom, 2)
             }
         }
     }
@@ -682,7 +693,7 @@ private struct ConnectionHomeView: View {
                         RecentConnectionCard(
                             connection: connection,
                             thumbnail: session.thumbnailImage(for: connection),
-                            online: session.isRecentConnectionOnline(connection),
+                            online: isRecentOnline(connection),
                             connect: {
                                 connectRecent(connection)
                             },
@@ -810,12 +821,23 @@ private struct RecentConnectionCard: View {
     let connection: RecentConnection
     let thumbnail: UIImage?
     let online: Bool
+    var discoveredEndpoint: String? = nil
     let connect: () -> Void
-    let rename: (String) -> Void
-    let editGroups: () -> Void
-    let delete: () -> Void
+    var rename: ((String) -> Void)? = nil
+    var editGroups: (() -> Void)? = nil
+    var delete: (() -> Void)? = nil
     @State private var renaming = false
     @State private var nameDraft = ""
+
+    private var addressLabel: String {
+        if let discoveredEndpoint { return discoveredEndpoint }
+        return connection.remoteID.contains(":") ? connection.remoteID : "ID \(connection.remoteID)"
+    }
+
+    private var presenceLabel: String {
+        let key = online ? "在线" : connection.remoteID.contains(":") ? "未知" : "离线"
+        return NSLocalizedString(key, comment: "")
+    }
 
     private var platformColors: [Color] {
         switch connection.platform {
@@ -867,28 +889,27 @@ private struct RecentConnectionCard: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    if !connection.groups.isEmpty {
+                    if discoveredEndpoint == nil && !connection.groups.isEmpty {
                         Text(connection.groups.joined(separator: " · "))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                     HStack(spacing: 5) {
-                        Text(connection.remoteID.contains(":") ? connection.remoteID : "ID \(connection.remoteID)")
+                        Text(addressLabel)
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer(minLength: 4)
-                        if connection.remembersPassword {
+                        if discoveredEndpoint == nil && connection.remembersPassword {
                             Image(systemName: "key.fill")
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(.secondary)
                                 .accessibilityLabel(NSLocalizedString("已保存密码", comment: ""))
                         }
-                        Text(connection.remoteID.contains(":") ? "IP" : online ? NSLocalizedString("在线", comment: "") : NSLocalizedString("离线", comment: ""))
+                        Text(presenceLabel)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(online ? Color.green : Color.secondary)
-                            .accessibilityLabel(connection.remoteID.contains(":") ? "IP" : online ? NSLocalizedString("在线", comment: "") : NSLocalizedString("离线", comment: ""))
                     }
                 }
                 .padding(9)
@@ -901,29 +922,31 @@ private struct RecentConnectionCard: View {
             }
         }
         .buttonStyle(.plain)
-        .contextMenu { actions }
+        .contextMenu { if discoveredEndpoint == nil { actions } }
         .overlay(alignment: .topTrailing) {
-            Menu { actions } label: {
-                Image(systemName: "ellipsis")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color(uiColor: .label))
-                    .padding(.horizontal, 6)
-                    .frame(minWidth: 26, minHeight: 17)
-                    .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
-                    .overlay {
-                        Capsule().strokeBorder(Color(uiColor: .separator), lineWidth: 0.75)
-                    }
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            if discoveredEndpoint == nil {
+                Menu { actions } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color(uiColor: .label))
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 26, minHeight: 17)
+                        .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+                        .overlay {
+                            Capsule().strokeBorder(Color(uiColor: .separator), lineWidth: 0.75)
+                        }
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(NSLocalizedString("更多操作", comment: ""))
             }
-            .accessibilityLabel(NSLocalizedString("更多操作", comment: ""))
         }
         .alert(NSLocalizedString("修改名称", comment: ""), isPresented: $renaming) {
             TextField(connection.hostName, text: $nameDraft)
             Button(NSLocalizedString("取消", comment: ""), role: .cancel) {}
-            Button(NSLocalizedString("保存", comment: "")) { rename(nameDraft) }
+            Button(NSLocalizedString("保存", comment: "")) { rename?(nameDraft) }
         } message: {
-            Text(connection.remoteID.contains(":") ? connection.remoteID : "ID \(connection.remoteID)")
+            Text(addressLabel)
         }
     }
 
@@ -933,9 +956,13 @@ private struct RecentConnectionCard: View {
             nameDraft = connection.displayName
             renaming = true
         } label: { Label(NSLocalizedString("修改名称", comment: ""), systemImage: "pencil") }
-        Button(action: editGroups) { Label(NSLocalizedString("修改分组", comment: ""), systemImage: "folder") }
-        Button(role: .destructive, action: delete) {
-            Label(NSLocalizedString("删除记录", comment: ""), systemImage: "trash")
+        if let editGroups {
+            Button(action: editGroups) { Label(NSLocalizedString("修改分组", comment: ""), systemImage: "folder") }
+        }
+        if let delete {
+            Button(role: .destructive, action: delete) {
+                Label(NSLocalizedString("删除记录", comment: ""), systemImage: "trash")
+            }
         }
     }
 }

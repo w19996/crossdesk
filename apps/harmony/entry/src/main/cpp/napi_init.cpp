@@ -31,13 +31,21 @@ napi_value NearbyDevices(napi_env env, napi_callback_info info) {
     napi_throw_type_error(env, nullptr, "Expected discovery state");
     return nullptr;
   }
-  const auto endpoints = crossdesk::harmony::MobileNearbyDevices(active);
-  if (napi_create_array_with_length(env, endpoints.size(), &result) != napi_ok)
+  const auto devices = crossdesk::harmony::MobileNearbyDevices(active);
+  if (napi_create_array_with_length(env, devices.size(), &result) != napi_ok)
     return nullptr;
-  for (size_t i = 0; i < endpoints.size(); ++i) {
-    napi_value item;
-    if (napi_create_string_utf8(env, endpoints[i].data(), endpoints[i].size(), &item) != napi_ok ||
-        napi_set_element(env, result, static_cast<uint32_t>(i), item) != napi_ok)
+  for (size_t i = 0; i < devices.size(); ++i) {
+    const auto& addresses = devices[i];
+    napi_value row;
+    if (napi_create_array_with_length(env, addresses.size(), &row) != napi_ok)
+      return nullptr;
+    for (size_t j = 0; j < addresses.size(); ++j) {
+      napi_value item;
+      if (napi_create_string_utf8(env, addresses[j].data(), addresses[j].size(), &item) != napi_ok ||
+          napi_set_element(env, row, static_cast<uint32_t>(j), item) != napi_ok)
+        return nullptr;
+    }
+    if (napi_set_element(env, result, static_cast<uint32_t>(i), row) != napi_ok)
       return nullptr;
   }
   return result;

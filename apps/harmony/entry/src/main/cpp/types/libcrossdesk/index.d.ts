@@ -3,4 +3,4 @@ export const mobilePoll: () => string;
 export const mobileGenerateTrustKey: () => string;
 export const mobileTrustInfo: (seed: string, deviceId: string) => string;
 export const mobileDirectEndpoint: (target: string, domainOnly?: boolean) => string;
-export const mobileNearbyDevices: (active: boolean) => string[];
+export const mobileNearbyDevices: (active: boolean) => string[][];

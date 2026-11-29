@@ -51,7 +51,7 @@ export class MobileState {
   port: string = '9099';
   remote: string = '';
   showsLanDevices: boolean = false;
-  nearbyDevices: string[] = [];
+  nearbyDevices: string[][] = [];
   password: string = '';
   remember: boolean = false;
   signal: number = -1;
@@ -197,18 +197,19 @@ export class MobileController {
   toast(text: string): void { if (this.foreground) promptAction.showToast({ message: text, duration: 3000 }); else this.state.notice = text; }
   async consent(): Promise<void> {
     if (!this.state.privacyAvailable) { this.state.notice = tr("隐私政策无法读取，请重新安装应用"); return; }
-    try { this.store.put('consent', true); this.state.consent = true; this.state.modal = ''; await this.ensureSignal(); this.checkLocal(); }
+    try { this.store.put('consent', true); this.state.consent = true; this.state.modal = ''; this.updateNearbyDiscovery(); await this.ensureSignal(); this.checkLocal(); }
     catch { this.toast(tr("无法保存联网授权，请重试")); }
   }
   revoke(): void {
+    this.state.consent = false;
     this.closeNearbyDevices();
-    this.end(''); this.stopSignal(); this.state.consent = false; this.state.previews = false;
+    this.end(''); this.stopSignal(); this.state.previews = false;
     this.store.put('consent', false); this.store.put('previews', false); this.store.clearPreviews(); this.history();
     this.state.update = ''; this.state.updateStatus = ''; this.state.page = 'home'; this.state.modal = 'consent';
   }
   resume(): void {
     this.foreground = true; this.platform.resume(); this.syncPrivacy();
-    this.startNearbyDiscovery();
+    this.updateNearbyDiscovery();
     if (this.state.consent) { this.ensureSignal(); this.send({op: 'verifySignaling', session: this.session}); this.checkLocal(); this.inbox.connect(this.state.signal === 1); }
     else this.state.modal = 'consent';
   }
@@ -218,7 +219,7 @@ export class MobileController {
     this.localVersionRequest = this.remoteVersionRequest = 0; this.checkingLocal = false; this.inbox.connect(false);
     if (!this.state.ready && !this.platform.choosing) { if (this.state.connecting) this.end(''); this.stopSignal(); }
   }
-  destroy(): void { this.closeNearbyDevices(); this.foreground = false; this.end(''); this.stopSignal(); this.platform.dispose(); if (this.timer >= 0) clearInterval(this.timer); this.timer = -1; }
+  destroy(): void { this.foreground = false; this.stopNearbyDiscovery(); this.end(''); this.stopSignal(); this.platform.dispose(); if (this.timer >= 0) clearInterval(this.timer); this.timer = -1; }
   private async ensureSignal(): Promise<void> {
     if (!this.foreground || !this.state.consent || this.started || this.starting) return;
     this.starting = true; const session = ++this.session, scope = this.scope();
@@ -259,8 +260,7 @@ export class MobileController {
   }
   navigate(page: string): void {
     this.uiEpoch++; this.state.page = page; this.state.modal = '';
-    if (page === 'home') this.startNearbyDiscovery();
-    else this.stopNearbyDiscovery();
+    this.updateNearbyDiscovery();
   }
   async pairingInfo(copy: boolean): Promise<void> {
     try {
@@ -286,6 +286,7 @@ export class MobileController {
     values.forEach((d: RecentDevice) => d.groups.forEach((name: string) => groups.add(name)));
     this.state.recentGroups = Array.from(groups).sort();
     if (this.state.recentFilter && !groups.has(this.state.recentFilter)) this.state.recentFilter = undefined;
+    this.updateNearbyDiscovery();
   }
   editRecent(id: string, alias?: string, groups?: string[]): void {
     this.store.editRecent(this.scope(), id, alias, groups);
@@ -303,21 +304,25 @@ export class MobileController {
     if (!this.foreground || this.state.ready || this.state.connecting || this.state.modal) return;
     if (!this.state.consent) { this.state.modal = 'consent'; return; }
     this.state.showsLanDevices = true;
-    this.startNearbyDiscovery();
+    this.updateNearbyDiscovery();
   }
-  private startNearbyDiscovery(): void {
-    if (this.nearbyTimer >= 0 || !this.foreground || !this.state.consent ||
-        !this.state.showsLanDevices || this.state.page !== 'home') return;
+  private updateNearbyDiscovery(): void {
+    if (!this.foreground || !this.state.consent || this.state.page !== 'home' ||
+        (!this.state.showsLanDevices && !this.state.recent.some((device: RecentDevice) => device.id.includes(':')))) {
+      this.stopNearbyDiscovery();
+      return;
+    }
+    if (this.nearbyTimer >= 0) return;
     this.state.nearbyDevices = bridge.mobileNearbyDevices(true);
     this.nearbyTimer = setInterval(() => {
       if (this.state.page !== 'home') { this.stopNearbyDiscovery(); return; }
-      const endpoints = bridge.mobileNearbyDevices(true);
-      if (endpoints.join(',') !== this.state.nearbyDevices.join(',')) this.state.nearbyDevices = endpoints;
+      const devices = bridge.mobileNearbyDevices(true);
+      if (JSON.stringify(devices) !== JSON.stringify(this.state.nearbyDevices)) this.state.nearbyDevices = devices;
     }, 1000);
   }
   closeNearbyDevices(): void {
     this.state.showsLanDevices = false;
-    this.stopNearbyDiscovery();
+    this.updateNearbyDiscovery();
   }
   private stopNearbyDiscovery(): void {
     if (this.nearbyTimer < 0) return;
@@ -328,6 +333,10 @@ export class MobileController {
   }
   selectNearbyDevice(endpoint: string): void {
     this.requestConnection(endpoint, true);
+  }
+  recentDeviceOnline(id: string): boolean {
+    return id.includes(':') ? this.state.nearbyDevices.some((endpoints: string[]) => endpoints.includes(id))
+      : this.presence.online(id, this.now());
   }
   async requestConnection(id: string, discovered: boolean = false): Promise<void> {
     if (this.state.connecting || this.state.ready || this.state.modal === 'password' || this.passwordLookupEpoch === this.uiEpoch) return;
@@ -402,7 +411,6 @@ export class MobileController {
     this.connection++; this.uiEpoch++; this.pendingPassword = ''; this.joinSent = false; this.sendingFile = false;
     this.privacyScreen = new RemotePrivacyScreen(); this.syncPrivacy();
     this.state.connecting = this.state.ready = false; this.state.page = 'home'; this.state.modal = ''; this.state.password = '';
-    this.startNearbyDiscovery();
     this.state.receivedPath = this.state.receivedName = this.state.remoteClipboard = this.state.clipboardText = ''; this.remoteVersionRequest = 0;
     if (this.settingsTimeout >= 0) clearTimeout(this.settingsTimeout); this.settingsTimeout = -1;
     this.history(); if (reason) { this.state.notice = reason; this.state.modal = 'notice'; }
