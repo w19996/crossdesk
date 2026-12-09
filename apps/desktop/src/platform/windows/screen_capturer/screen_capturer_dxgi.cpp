@@ -156,6 +156,9 @@ int ScreenCapturerDxgi::Pause(int monitor_index) {
   paused_ = true;
   pending_readbacks_ = 0;
   ++duplication_generation_;
+  // An in-flight acquire has no retained frame. The capture thread will
+  // discard its result when it notices the generation change.
+  if (FAILED(ReleaseAcquiredFrame())) ReleaseDuplication();
   return 0;
 }
 
@@ -777,13 +780,6 @@ void ScreenCapturerDxgi::CaptureLoop() {
       const bool submitted = cached_gpu || QueueReadback(texture, cursor.already_embedded);
       acquired_tex.Reset();
       desktop_resource.Reset();
-      // All GPU reads of the acquired surface have been submitted. Release it
-      // before mapping, converting, or calling back with either staging slot.
-      if (FAILED(ReleaseAcquiredFrame())) {
-        ReleaseDuplication();
-        next_topology_check = std::chrono::steady_clock::now();
-        return false;
-      }
       if (!submitted) {
         pending_readbacks_ = 0;
         cached_frame_valid = false;
@@ -830,8 +826,17 @@ void ScreenCapturerDxgi::CaptureLoop() {
     timeout_input.idle_refresh_interval = kIdleRefreshInterval;
     const uint32_t acquire_timeout_ms =
         ComputeDxgiAcquireTimeoutMs(timeout_input);
-    // Queries and Pause need no duplication access. Only a real output switch
-    // must wait for this call. Stop joins the capture thread before teardown.
+    // Keep ownership through pacing so DXGI can track changed regions without
+    // copying every desktop update into the duplication surface between samples.
+    if (FAILED(ReleaseAcquiredFrame())) {
+      cached_frame_valid = false;
+      last_outcome = DxgiAcquireOutcome::kError;
+      ReleaseDuplication();
+      next_topology_check = std::chrono::steady_clock::now();
+      continue;
+    }
+    // Pause can invalidate an in-flight result without touching the duplication.
+    // SwitchTo waits for acquisition and Stop joins the capture thread.
     acquiring_ = true;
     capture_lock.unlock();
     const HRESULT hr = duplication_->AcquireNextFrame(
@@ -893,16 +898,10 @@ void ScreenCapturerDxgi::CaptureLoop() {
     // desktop image; in particular, do not seed a newly rebuilt capture with
     // its surface. Keep the last confirmed desktop until a present arrives.
     if (frame_info.LastPresentTime.QuadPart == 0) {
-      if (FAILED(ReleaseAcquiredFrame())) {
-        cached_frame_valid = false;
-        last_outcome = DxgiAcquireOutcome::kError;
-        ReleaseDuplication();
-        next_topology_check = std::chrono::steady_clock::now();
-      } else {
-        last_outcome = deliver_cached(frame_info.PointerShapeBufferSize != 0)
-                           ? DxgiAcquireOutcome::kCursorFrame
-                           : DxgiAcquireOutcome::kCursorOnly;
-      }
+      desktop_resource.Reset();
+      last_outcome = deliver_cached(frame_info.PointerShapeBufferSize != 0)
+                         ? DxgiAcquireOutcome::kCursorFrame
+                         : DxgiAcquireOutcome::kCursorOnly;
       continue;
     }
     if (!desktop_resource || FAILED(desktop_resource.As(&acquired_tex))) {
@@ -923,10 +922,6 @@ void ScreenCapturerDxgi::CaptureLoop() {
         if (last_sample < *cursor_probe_deadline) {
           pending_readbacks_ = 0;
           cached_frame_valid = false;
-          if (FAILED(ReleaseAcquiredFrame())) {
-            ReleaseDuplication();
-            next_topology_check = CaptureFramePacer::Clock::now();
-          }
           last_outcome = DxgiAcquireOutcome::kPresented;
           continue;
         }
