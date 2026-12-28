@@ -12,7 +12,7 @@ Start with [download and installation](../README.md#download). This guide covers
 
 Windows Setup prepares [Virtual Display Driver (VDD)](https://github.com/VirtualDrivers/Virtual-Display-Driver) and standard VB-CABLE, reusing drivers already on the host. VDD requires x64 or ARM64 Windows. In the portable edition, connecting to a headless host or enabling **Turn off physical displays** may require someone at the host to approve driver installation or grant administrator privileges.
 
-**Match window** uses a virtual display only when it can do so without installing a driver or requesting administrator privileges. Otherwise, the controller selects a resolution supported by the physical display, which may leave black bars around the video.
+**Match window** uses a virtual display only when it can do so without installing a driver or requesting administrator privileges. Install VDD in advance for Windows single-monitor mirroring. If creation fails, peers that support mirroring keep the original panel resolution. Black bars may remain.
 
 Windows may switch the default output to the virtual cable when installing VB-CABLE. CrossDesk tries to restore your previous output. If the driver requires a restart, open CrossDesk under the same account after restarting Windows to complete the check. If you ran the installer with a different administrator account, check the output for your usual account manually.
 
@@ -359,11 +359,11 @@ On desktop, open **Video settings** to find **Match window** just below the **Re
 
 On Android, iOS, and HarmonyOS, open **Video settings** from the floating menu to find **Match this screen** just below the **Remote display resolution** selector. With matching enabled, CrossDesk waits for the video area to settle after rotation or a split-screen resize before adjusting the remote resolution. When controlling a Mac in landscape, CrossDesk scales shorter virtual desktops to 720 points high where supported, preserving the aspect ratio and leaving room for app windows, the menu bar, and the Dock. Pinch zoom affects only the local view. Matching pauses in view-only mode, in picture-in-picture, in the background, and while another controller is connected.
 
-On desktop and mobile, turning off the switch keeps the current resolution if it is listed. Otherwise, CrossDesk tries the last physical display resolution, then the closest available size. You can also select a fixed resolution directly. The switch turns off once the host confirms the change.
+Turning off matching restores the original panel resolution on a mirrored Windows desktop. On other desktops, CrossDesk keeps the current resolution if listed, then tries the last physical display resolution or the closest available size. Selecting a fixed resolution turns matching off once the host confirms the change.
 
 During automatic or manual resolution changes, **Adjusting screen size** appears at the top of the remote view. If video settings are open, it appears below the resolution selector. The notice disappears when the new picture arrives.
 
-**The computer’s physical display may temporarily turn off.** If the available modes cannot match the video area, a supported host can move the desktop to a temporary virtual display. If creation fails, CrossDesk chooses an available mode, which may leave black bars. The menu shows the actual resolution.
+**Local display behavior depends on the host.** A Windows host with one monitor can mirror the virtual desktop. On other configurations, switching to a virtual display may temporarily turn off the physical display. The menu shows the actual resolution.
 
 In fullscreen on a Mac, **Match window** uses the space available below the camera housing. If the aspect ratios differ, including when you use a fixed resolution, a dimmed, blurred extension of the picture fills the margins on either side or above and below. The entire remote desktop stays visible, and pointer mapping stays the same.
 
@@ -393,9 +393,11 @@ If the connection does not support window matching, CrossDesk uses the resolutio
 
 CrossDesk uses the scaled desktop size on macOS. If the Mac controller’s primary display has a camera notch, CrossDesk matches the fullscreen safe area, which can be shorter than the panel’s pixel height. On Windows, CrossDesk accounts for each monitor’s display scaling. For example, a local desktop of 1536 × 960 matches a remote Windows resolution of 1920 × 1200 at 125% scaling if that mode is available. Automatic resolution matching leaves system scaling unchanged and assumes 100% scaling when an older Windows host provides no scale information.
 
-**The Windows host’s physical displays may go dark temporarily.** If the primary display cannot match the pixel dimensions of the video area, CrossDesk tries to create a virtual display at that resolution. The host’s windows move to the virtual display. With privacy off, local input stays available and selecting a fixed resolution returns to the physical display.
+**Mirroring on a Windows host with one physical monitor.** Update both peers, turn off privacy and enable **Video settings → Match window**. Enter fullscreen to use the available controller screen area. When the video area differs from the current panel resolution, CrossDesk makes the virtual display primary and scales the same desktop and pointer onto the panel at its original resolution. For example, a 2560 × 1600 desktop fits on a 1920 × 1080 panel with 96 pixels of padding on each side.
 
-Both peers must support this feature. CrossDesk switches automatically only when one controller is using the host’s primary display with no other physical displays open in separate windows. A second controller joining restores the physical displays unless privacy is using the matched virtual display. After switching to the virtual display or restoring the physical displays, CrossDesk tries to bring fully offscreen application windows back into the visible work area. With privacy off, if the driver cannot provide the requested size or capture fails, CrossDesk returns to the physical display and chooses an available mode based on the difference in dimensions and the area of black bars. Some black bars may remain. The menu shows the active remote resolution.
+The local mirror runs at up to about 30 fps. Changing modes may briefly interrupt the image. **Turn off physical displays** still blanks the panel for privacy. Multiple-monitor hosts retain the previous behavior and may turn off physical displays during matching.
+
+Automatic matching requires a single controller viewing the primary display without detached physical display windows. A second controller joining restores the physical displays unless privacy is using the virtual display. If mirroring cannot start or stops working, CrossDesk attempts to restore the original desktop. Black bars may remain.
 
 Desktop and native mobile controllers remember each fixed resolution you select and successfully apply per remote device and display. On reconnection, CrossDesk requests that mode again if the display still supports it. To clear the fixed resolution for that display, turn on **Match window** on desktop or **Match this screen** on mobile.
 

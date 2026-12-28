@@ -112,7 +112,27 @@ void GuiRuntime::PollVirtualFollow() {
     StopVirtualFollow();
     return;
   }
-  if (phase == VirtualFollow::Phase::live) return;
+  if (phase == VirtualFollow::Phase::live) {
+    // A real privacy lease may temporarily take over a mirrored session.
+    // Only rebuild for an unlocked desktop after privacy releases the lease.
+    if (!reserved && session.following && session.source->mirror_source && !privacy_.Engaged() &&
+        GetWindowsPrivacyOutputState() == PrivacyOutputState::isolated &&
+        IsCurrentSessionUserDesktopActive()) {
+      const auto previous = privacy_.LocalDisplayFrame().sequence;
+      {
+        std::lock_guard lock(windows_display_mode_mutex);
+        vdd_scale_override_.Restore();
+      }
+      if (!session.guard.Replace(session.target, {}, false, /*mirror=*/true)) {
+        StopVirtualFollow();
+        return;
+      }
+      session.previous_frame = previous;
+      session.deadline = now + 20000;
+      session.phase = VirtualFollow::Phase::starting;
+    }
+    return;
+  }
   const bool shared = phase == VirtualFollow::Phase::resizing ||
                       phase == VirtualFollow::Phase::awaiting_frame;
   const auto frame = privacy_.LocalDisplayFrame();
@@ -208,7 +228,8 @@ bool GuiRuntime::StartVirtualFollow(const std::string &owner, const DisplayResol
   std::string error;
   // Window matching can run on the first frame, before anyone can answer UAC.
   if (!session.guard.Start(error, target, /*allow_setup=*/!follow,
-                           follow ? follow->viewport_modes : std::vector<DisplayResolution>{})) {
+                           follow ? follow->viewport_modes : std::vector<DisplayResolution>{},
+                           follow && source.mirror_source.has_value())) {
     LOG_WARN("Display resolution: cannot start virtual display, error={}", error);
     return false;
   }
@@ -277,8 +298,8 @@ bool GuiRuntime::PrepareVirtualFollow(PendingDisplayResolution &command) {
     const auto available = QueryHostDisplayResolutions();
     const auto *source = FindResolutionDisplay(available, change);
     if (source && source->supports_virtual_follow && !source->virtual_follow &&
-        !SupportsDisplayResolution(*source, change) &&
-        (!change.viewport_modes.empty() || !SameDisplayAspect(source->current, change.resolution)))
+        (source->mirror_source || (!SupportsDisplayResolution(*source, change) &&
+         (!change.viewport_modes.empty() || !SameDisplayAspect(source->current, change.resolution)))))
       command.virtual_started = StartVirtualFollow(command.remote_id, *source, &change);
     return !command.virtual_started;
   }
@@ -286,7 +307,7 @@ bool GuiRuntime::PrepareVirtualFollow(PendingDisplayResolution &command) {
   if (session.phase != VirtualFollow::Phase::live || command.remote_id != session.owner ||
       change.display_key != session.source->display_key || change.display_id != session.source->display_id ||
       !CanFollowDisplay(command.remote_id, change.display_id) || !IsCurrentSessionUserDesktopActive() ||
-      GetWindowsPrivacyOutputState() != PrivacyOutputState::isolated) return true;
+      !HasVirtualPrimary(GetWindowsPrivacyOutputState())) return true;
 
   const bool shared = WindowsPrivacyUsesVirtualFollow();
   if (!change.virtual_follow) {
@@ -314,7 +335,8 @@ bool GuiRuntime::PrepareVirtualFollow(PendingDisplayResolution &command) {
     std::lock_guard lock(windows_display_mode_mutex);
     vdd_scale_override_.Restore();
   }
-  if (!session.guard.Replace(target, ViewportModes(change, session.target), shared)) {
+  if (!session.guard.Replace(target, ViewportModes(change, session.target), shared,
+                             !shared && session.source->mirror_source.has_value())) {
     LOG_WARN("Display resolution: cannot replace {}x{} on isolated desktop, shared={}",
              target.width, target.height, shared);
     return true;

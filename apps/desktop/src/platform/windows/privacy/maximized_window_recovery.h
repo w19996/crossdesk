@@ -20,10 +20,12 @@ namespace crossdesk {
 // Run independently of the taskbar repair snapshot, including on VDD entry.
 class OffscreenWindowRecovery {
  public:
+  explicit OffscreenWindowRecovery(bool primary_only = false) : primary_only_(primary_only) {}
   bool Poll();
 
  private:
   static BOOL CALLBACK Check(HWND hwnd, LPARAM context);
+  bool primary_only_;
   std::map<HWND, unsigned> attempts_;
   int width_ = 0, height_ = 0;
   ULONGLONG next_ = 0, deadline_ = 0;

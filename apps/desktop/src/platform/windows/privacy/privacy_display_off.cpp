@@ -22,11 +22,14 @@
 #include "../windows_thread_dpi.h"
 #include "maximized_window_recovery.h"
 #include "privacy_cursor_process.h"
+#include "windows_viewport_mirror.h"
+#include "../service/interactive_desktop.h"
 #include "rd_log.h"
 
 namespace crossdesk {
 namespace {
 constexpr wchar_t kIsolationEvent[] = L"Local\\CrossDesk.PrivacyIsolatedOutput";
+constexpr wchar_t kMirrorEvent[] = L"Local\\CrossDesk.MirroredOutput";
 constexpr wchar_t kRestoreAllowed[] = L"Local\\CrossDesk.PrivacyRestoreAllowed";
 constexpr wchar_t kRenewRestoreHold[] = L"Local\\CrossDesk.PrivacyRenewRestoreHold";
 // The capture owner can be the persistent host while privacy runs in the GUI.
@@ -310,6 +313,7 @@ struct FollowUpdate {
   bool shared = false;
   bool extend = false;
   HANDLE release_extension = nullptr;
+  bool mirror = false;
 
   VirtualDisplaySettings NextSettings(const VirtualDisplaySettings& previous,
                                       VirtualDisplayMode restore = {}) const {
@@ -542,6 +546,7 @@ struct SharedViewport {
 struct FollowUpdates {
   HANDLE reader = nullptr;
   FollowUpdate next{};
+  bool mirror = false;
   SharedViewport shared;
   VirtualDisplayProvisioner extension;
   bool extended = false;
@@ -744,6 +749,7 @@ DWORD HoldIsolatedDisplay(DISPLAYCONFIG_PATH_TARGET_INFO target, VirtualDisplayS
         continue;
       }
       if (!ResetEvent(state)) return GetLastError();
+      if (updates->next.mirror && !updates->next.shared) return ERROR_SUCCESS;
       auto next = updates->next.NextSettings(settings, updates->shared.RestoreMode());
       next.scale_percent = settings.scale_percent;
       SetVddTargetFrameRate(updates->next.fps);
@@ -823,6 +829,83 @@ DWORD HoldIsolatedDisplay(DISPLAYCONFIG_PATH_TARGET_INFO target, VirtualDisplayS
   return ERROR_SUCCESS;
 }
 
+// Pump and paint in the recovery process so no mirror window or secondary
+// layout survives a controller disconnect or an unexpected parent exit.
+DWORD HoldMirroredDisplay(const Layout& original, const Layout& all,
+                          DISPLAYCONFIG_PATH_TARGET_INFO target, VirtualDisplaySettings settings,
+                          HANDLE (&watched)[2], HANDLE state, HANDLE ready,
+                          FullscreenLayout& fullscreen, FollowUpdates& updates) {
+  {
+    Handle visible{CreateOutputEvent(kMirrorEvent)};
+    WindowsViewportMirror mirror;
+    if (!visible.value || !IsCurrentSessionUserDesktopActive() ||
+        !mirror.Start(original, all, target, settings.mode)) {
+      LOG_WARN("Virtual follow: could not mirror {}x{} with the original panel mode",
+               settings.mode.width, settings.mode.height);
+      return ERROR_BAD_CONFIGURATION;
+    }
+    fullscreen.scale.Apply(settings.scale_percent, &target);
+    OffscreenWindowRecovery windows(/*primary_only=*/true);
+    windows.Poll();
+    LOG_INFO("Virtual follow: mirroring {}x{} onto the original panel",
+             settings.mode.width, settings.mode.height);
+    if (!SetEvent(visible.value) || !SetEvent(ready)) return GetLastError();
+    ULONGLONG next_probe = 0, next_frame = 0, failed_since = 0;
+    for (;;) {
+      const auto now = GetTickCount64();
+      const DWORD delay = next_frame > now ? DWORD(next_frame - now) : 0;
+      const auto wait = MsgWaitForMultipleObjects(2, watched, FALSE, delay, QS_ALLINPUT);
+      if (wait < WAIT_OBJECT_0 + 2) return ERROR_SUCCESS;
+      if (wait == WAIT_FAILED) return GetLastError();
+      MSG message;
+      while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        if (message.message == WM_QUIT) return ERROR_CANCELLED;
+        DispatchMessageW(&message);
+      }
+      if (GetTickCount64() < next_frame) continue;
+      next_frame = GetTickCount64() + 33;
+      if (WaitForSingleObject(ready, 0) == WAIT_TIMEOUT) {
+        if (!updates.Receive()) continue;
+        if (updates.next.shared || updates.next.extend || !updates.next.mirror)
+          return ERROR_INVALID_STATE;
+        return ERROR_SUCCESS;  // Ordinary IDD mode-table replacement.
+      }
+      if (GetTickCount64() >= next_probe) {
+        next_probe = GetTickCount64() + 150;
+        if (!IsCurrentSessionUserDesktopActive()) return ERROR_INVALID_STATE;
+        if (!mirror.Refresh()) {
+          LOG_WARN("Virtual follow: panel or virtual primary layout changed, restoring desktop");
+          return ERROR_INVALID_STATE;
+        }
+        if (WindowsPrivacyUsesVirtualFollow()) {
+          settings.mode = mirror.Source();
+          ResetEvent(visible.value);
+          break;
+        }
+        windows.Poll();
+      }
+      // Changing a live VDD mode can invalidate the screen DC for a few
+      // frames. Bound the retry so a failed projection never stays up.
+      if (mirror.Present()) {
+        failed_since = 0;
+      } else if (!failed_since) {
+        failed_since = GetTickCount64();
+        next_probe = 0;
+      } else if (GetTickCount64() - failed_since >= 500) {
+        LOG_WARN("Virtual follow: local projection failed, restoring desktop");
+        return ERROR_INVALID_STATE;
+      }
+    }
+  }
+  // A request for physical-display privacy needs real isolation, including
+  // the saved fullscreen layout. Only the isolated loop may acknowledge it.
+  Layout connected;
+  if (!connected.Read(QDC_ALL_PATHS) ||
+      !IsolateAtExactMode(connected, target, settings.mode, watched, original))
+    return ERROR_BAD_CONFIGURATION;
+  return HoldIsolatedDisplay(target, settings, watched, state, ready, fullscreen, &updates);
+}
+
 HANDLE ParseHandle(const char* arg) {
   uintptr_t value = 0;
   const char* end = arg + strlen(arg);
@@ -890,6 +973,12 @@ DWORD IsolateDisplay(HANDLE (&watched)[2], HANDLE state, HANDLE ready,
         return ERROR_CANCELLED;
     } while (GetTickCount64() < deadline);
     if (!target) return ERROR_NOT_FOUND;
+    if (acquired && updates.mirror) {
+      if (WaitForMultipleObjects(2, watched, FALSE, 0) != WAIT_TIMEOUT) return ERROR_CANCELLED;
+      layout_changed = true;
+      return HoldMirroredDisplay(original, active, target->targetInfo, settings, watched,
+                                 state, ready, fullscreen, updates);
+    }
     if (acquired) {
       const DWORD result = isolate_exact();
       // A different size defeats the purpose of blanking the physical
@@ -959,8 +1048,10 @@ DWORD IsolateDisplay(HANDLE (&watched)[2], HANDLE state, HANDLE ready,
 PrivacyOutputState GetWindowsPrivacyOutputState() {
   Handle state{OpenEventW(SYNCHRONIZE, FALSE, kIsolationEvent)};
   if (!state.value) return PrivacyOutputState::inactive;
-  return WaitForSingleObject(state.value, 0) == WAIT_OBJECT_0
-      ? PrivacyOutputState::isolated : PrivacyOutputState::transitioning;
+  if (WaitForSingleObject(state.value, 0) == WAIT_OBJECT_0) return PrivacyOutputState::isolated;
+  Handle mirror{OpenEventW(SYNCHRONIZE, FALSE, kMirrorEvent)};
+  return mirror.value && WaitForSingleObject(mirror.value, 0) == WAIT_OBJECT_0
+      ? PrivacyOutputState::mirrored : PrivacyOutputState::transitioning;
 }
 
 bool WindowsPrivacyUsesVirtualFollow() {
@@ -990,6 +1081,10 @@ bool RenewWindowsPrivacyDisplayRestoreHold() {
 int RunWindowsPrivacyDisplayGuard(int argc, char** argv) {
   FollowUpdates updates;
   VirtualDisplaySettings follow;
+  if (argc >= 11 && !std::strcmp(argv[argc - 1], "--mirror-panel")) {
+    updates.mirror = true;
+    --argc;
+  }
   if (argc >= 10 && !std::strcmp(argv[argc - 1], "--no-vdd-setup")) {
     follow.allow_setup = false;
     --argc;
@@ -1018,6 +1113,7 @@ int RunWindowsPrivacyDisplayGuard(int argc, char** argv) {
     if (!read_number(argv[i], mode.width) || !read_number(argv[i + 1], mode.height) ||
         !ValidVirtualFollowResolution({mode.width, mode.height})) return ERROR_INVALID_PARAMETER;
   }
+  if (updates.mirror && (follow.allow_setup || !follow.mode.width)) return ERROR_INVALID_PARAMETER;
   HANDLE watched[] = {ParseHandle(argv[2]), ParseHandle(argv[3])};
   HANDLE ready = ParseHandle(argv[4]);
   HANDLE restored_event = ParseHandle(argv[5]);
@@ -1100,6 +1196,7 @@ int RunWindowsPrivacyDisplayGuard(int argc, char** argv) {
       result = ERROR_INVALID_STATE;
       break;
     }
+    updates.mirror = updates.next.mirror;
     follow = updates.next.NextSettings(follow);
     SetVddTargetFrameRate(updates.next.fps);
     const auto now = GetTickCount64();
@@ -1228,7 +1325,7 @@ bool WindowsPrivacyDisplayOff::StartPrivacy(std::string& error, bool require_sha
 }
 
 bool WindowsPrivacyDisplayOff::Start(std::string& error, DisplayResolution follow, bool allow_setup,
-                                     const std::vector<DisplayResolution>& viewport_modes) {
+                                     const std::vector<DisplayResolution>& viewport_modes, bool mirror) {
   if (active() || (follow.width && !ValidVirtualFollowResolution(follow)) ||
       viewport_modes.size() > VddViewportModes{}.size() ||
       (!follow.width && !viewport_modes.empty())) {
@@ -1293,6 +1390,7 @@ bool WindowsPrivacyDisplayOff::Start(std::string& error, DisplayResolution follo
     command += L" --resize-pipe " + std::to_wstring(reinterpret_cast<uintptr_t>(reader.value));
   }
   if (!allow_setup) command += L" --no-vdd-setup";
+  if (mirror) command += L" --mirror-panel";
   PROCESS_INFORMATION child{};
   bool fallback = false;
   bool ok = UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
@@ -1313,8 +1411,9 @@ bool WindowsPrivacyDisplayOff::Start(std::string& error, DisplayResolution follo
 
 bool WindowsPrivacyDisplayOff::Replace(DisplayResolution follow,
                                        const std::vector<DisplayResolution>& viewport_modes,
-                                       bool shared) {
+                                       bool shared, bool mirror) {
   FollowUpdate update{{follow.width, follow.height}, {}, VddTargetFrameRate(), shared};
+  update.mirror = mirror;
   if (!updates_ || !matched_ || !ValidVirtualFollowResolution(follow) ||
       viewport_modes.size() > update.viewports.size() ||
       WaitForSingleObject(matched_, 0) != WAIT_OBJECT_0) return false;

@@ -236,6 +236,13 @@ function setup_targets()
         set_default(false)
         add_files("apps/desktop/tests/video_callback_lifetime_test.cpp")
 
+    target("windows_viewport_mirror_test")
+        set_kind("binary")
+        set_default(false)
+        set_languages("c++20")
+        add_includedirs("apps/desktop/src", "libs/controller/include", "libs/wire/include")
+        add_files("apps/desktop/tests/windows_viewport_mirror_test.cpp")
+
     target("windows_manifest_resource_test")
         set_kind("binary")
         set_default(false)

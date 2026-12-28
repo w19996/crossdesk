@@ -47,6 +47,7 @@ std::vector<DisplayResolutionInfo> GuiRuntime::QueryHostDisplayResolutions() {
       display.display_key = source->display_key;
       display.modes = source->modes;
       display.supports_virtual_follow = source->supports_virtual_follow;
+      display.mirror_source = source->mirror_source;
       display.virtual_follow = true;
     }
   }

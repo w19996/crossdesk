@@ -347,6 +347,7 @@ struct DisplayResolutionState {
         info.scale_percentages = found->scale_percentages;
         info.supports_virtual_follow = found->supports_virtual_follow;
         info.independent_resize = found->independent_resize;
+        info.mirror_source = found->mirror_source;
         info.virtual_follow = found->virtual_follow;
         info.viewport_follow = found->viewport_follow;
         info.viewport_limit = found->viewport_limit;

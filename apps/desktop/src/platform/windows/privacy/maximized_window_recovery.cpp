@@ -64,12 +64,12 @@ bool OffscreenWindowRecovery::Poll() {
     next_ = now;
     deadline_ = now + 3000;
   }
-  if (now >= deadline_ || next_ > deadline_) return false;
+  if (!primary_only_ && (now >= deadline_ || next_ > deadline_)) return false;
   if (now < next_) return true;
-  next_ = now + 300;
+  next_ = now + (primary_only_ && now >= deadline_ ? 1000 : 300);
   if (coordinates.active() && width > 0 && height > 0)
     EnumWindows(Check, reinterpret_cast<LPARAM>(this));
-  return next_ <= deadline_;
+  return primary_only_ || next_ <= deadline_;
 }
 
 BOOL CALLBACK OffscreenWindowRecovery::Check(HWND hwnd, LPARAM context) {
@@ -83,7 +83,12 @@ BOOL CALLBACK OffscreenWindowRecovery::Check(HWND hwnd, LPARAM context) {
   // Use the client rectangle so a few invisible resize-border pixels on
   // the edge of the desktop don't make a lost window appear reachable.
   const RECT& visible = IsRectEmpty(&info.rcClient) ? info.rcWindow : info.rcClient;
-  if (MonitorFromRect(&visible, MONITOR_DEFAULTTONULL)) return TRUE;
+  // A mirrored panel is still connected, but any application left on it
+  // would be hidden under the projection. Move it onto the VDD instead.
+  auto& recovery = *reinterpret_cast<OffscreenWindowRecovery*>(context);
+  const auto primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+  const auto current = MonitorFromRect(&visible, MONITOR_DEFAULTTONULL);
+  if (current && (!recovery.primary_only_ || current == primary)) return TRUE;
   DWORD cloaked = 0;
   if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) ||
       cloaked || hwnd == GetShellWindow()) return TRUE;
@@ -92,10 +97,11 @@ BOOL CALLBACK OffscreenWindowRecovery::Check(HWND hwnd, LPARAM context) {
   GUITHREADINFO gui{sizeof(gui)};
   if (!thread || !GetGUIThreadInfo(thread, &gui) || gui.hwndMoveSize == hwnd) return TRUE;
   MONITORINFO monitor{sizeof(monitor)};
-  if (!GetMonitorInfoW(MonitorFromRect(&visible, MONITOR_DEFAULTTONEAREST), &monitor) ||
+  const auto dest_monitor = recovery.primary_only_ ? primary : MonitorFromRect(&visible, MONITOR_DEFAULTTONEAREST);
+  if (!GetMonitorInfoW(dest_monitor, &monitor) ||
       IsRectEmpty(&monitor.rcWork)) return TRUE;
 
-  auto& attempts = reinterpret_cast<OffscreenWindowRecovery*>(context)->attempts_[hwnd];
+  auto& attempts = recovery.attempts_[hwnd];
   if (attempts >= 3) return TRUE;
   const auto& work = monitor.rcWork;
   const auto& old = info.rcWindow;

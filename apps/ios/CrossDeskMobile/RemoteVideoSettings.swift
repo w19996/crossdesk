@@ -176,6 +176,7 @@ struct RemoteDisplayResolutionInfo: Codable {
     let pixel_size: RemoteDisplayResolution?
     var virtual_follow: Bool?
     var supports_virtual_follow: Bool?
+    var mirror_source: RemoteDisplayResolution?
     var viewport_follow: String?
     var viewport_exact: Bool?
     var viewport_limit: RemoteDisplayResolution?

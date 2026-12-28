@@ -29,6 +29,8 @@ json DisplayResolutionsJson(const std::vector<DisplayResolutionInfo>& displays) 
     value["display_id"] = display.display_id;
     if (display.independent_resize) value["independent_resize"] = true;
     if (display.supports_virtual_follow) value["supports_virtual_follow"] = true;
+    if (display.mirror_source)
+      value["mirror_source"] = {{"width", display.mirror_source->width}, {"height", display.mirror_source->height}};
     if (display.virtual_follow) value["virtual_follow"] = true;
     switch (display.viewport_follow) {
       case ViewportFollow::modes: value["viewport_follow"] = "modes"; break;
@@ -121,6 +123,11 @@ bool ReadDisplayResolutions(const json& values,
     display.independent_resize = value.value("independent_resize", json{}) == true;
     display.supports_virtual_follow = value.value("supports_virtual_follow", json{}) == true;
     display.virtual_follow = value.value("virtual_follow", json{}) == true;
+    if (const auto panel = value.find("mirror_source"); panel != value.end() && !panel->is_null()) {
+      DisplayResolution size;
+      if (!display.supports_virtual_follow || !ReadResolution(*panel, size)) return false;
+      display.mirror_source = size;
+    }
     const auto viewport = value.value("viewport_follow", json{});
     if (viewport == "modes") display.viewport_follow = ViewportFollow::modes;
     if (viewport == "pixel_modes") display.viewport_follow = ViewportFollow::pixel_modes;

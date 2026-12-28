@@ -21,10 +21,10 @@ class WindowsPrivacyDisplayOff {
   // guard, including when the capture owner runs in the host service.
   bool StartPrivacy(std::string& error, bool require_shared = false);
   bool Start(std::string& error, DisplayResolution follow, bool allow_setup,
-             const std::vector<DisplayResolution>& viewport_modes = {});
+             const std::vector<DisplayResolution>& viewport_modes = {}, bool mirror = false);
   // Shared replacements must use the guard's isolated secondary output.
   bool Replace(DisplayResolution follow, const std::vector<DisplayResolution>& viewport_modes,
-               bool shared);
+               bool shared, bool mirror = false);
   // Retain the extension independently of the primary desktop lease.
   std::shared_ptr<void> Extend(DisplayResolution size = {}, std::shared_ptr<void>* handoff = nullptr);
   void ConfirmFollowCapture();
@@ -44,7 +44,12 @@ class WindowsPrivacyDisplayOff {
   ULONGLONG borrow_deadline_ = 0;
 };
 
-enum class PrivacyOutputState { inactive, transitioning, isolated };
+enum class PrivacyOutputState { inactive, transitioning, isolated, mirrored };
+// Capture can use either virtual primary. Only isolated is proof that the
+// physical connectors are off for privacy and lock/sleep decisions.
+inline bool HasVirtualPrimary(PrivacyOutputState state) {
+  return state == PrivacyOutputState::isolated || state == PrivacyOutputState::mirrored;
+}
 PrivacyOutputState GetWindowsPrivacyOutputState();
 bool WindowsPrivacyUsesVirtualFollow();
 

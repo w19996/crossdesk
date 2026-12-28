@@ -721,7 +721,7 @@ void ScreenCapturerDxgi::CaptureLoop() {
       // verified it. Do not let the old session follow the IDD first.
       const auto isolation = GetWindowsPrivacyOutputState();
       if (isolation == PrivacyOutputState::transitioning ||
-          (isolation == PrivacyOutputState::isolated && follow_single_output_)) {
+          (HasVirtualPrimary(isolation) && follow_single_output_)) {
         lost_output.reset();
         losses = {};
         if (duplication_) ReleaseDuplication();

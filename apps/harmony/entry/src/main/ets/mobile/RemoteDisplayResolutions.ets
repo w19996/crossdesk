@@ -5,6 +5,7 @@ export interface ResolutionPreference extends ResolutionMode { display_key: stri
 export interface ResolutionDisplay extends ResolutionPreference {
   display_id: number; display_key: string; width: number; height: number; modes: ResolutionMode[];
   virtual_follow?: boolean; supports_virtual_follow?: boolean; viewport_follow?: string;
+  mirror_source?: ResolutionMode;
   desktop_scale?: number; scale_percent?: number; scale_percentages?: number[];
 }
 interface DisplayQuery extends ResolutionMode {

@@ -201,6 +201,20 @@ int main() {
 
   auto advertised = crossdesk::MakeHostInformation("Host", {}, true,
                                                    "1.5.3-20260928");
+  {
+    crossdesk::DisplayResolutionInfo mirrored;
+    mirrored.display_key = "panel";
+    mirrored.current = {2560, 1600};
+    mirrored.modes = {{1920, 1080}};
+    mirrored.supports_virtual_follow = mirrored.virtual_follow = true;
+    mirrored.mirror_source = mirrored.modes.front();
+    advertised.display_resolutions = {mirrored};
+    ok &= Expect(parsed_host.from_json(advertised.to_json()) &&
+                     parsed_host.display_resolutions == advertised.display_resolutions,
+                 "mirrored panel mode must survive host information round trip");
+    crossdesk::FreeRemoteAction(parsed_host);
+    advertised.display_resolutions.clear();
+  }
   advertised.i.supports_cursor_image = true;
   advertised.i.supports_separate_display_cursor = true;
   advertised.i.uses_wayland_pointer = true;

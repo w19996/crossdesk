@@ -1022,7 +1022,7 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
     cb_orig_(nullptr, ScreenCapturer::kBackendReset, 0, 0, "", nullptr);
   if (start_capture) {
     privacy_virtual_capture_.store(!required_display.empty() &&
-        GetWindowsPrivacyOutputState() == PrivacyOutputState::isolated &&
+        HasVirtualPrimary(GetWindowsPrivacyOutputState()) &&
         CapturesVddOutput(impl_.get(), required_display));
   }
   delivery->committed.store(true, std::memory_order_release);
@@ -1117,7 +1117,7 @@ int ScreenCapturerWin::Start(bool show_cursor) {
   // slots before even the lock-screen GDI enumeration rebuilds the aliases.
   const auto output = GetWindowsPrivacyOutputState();
   last_privacy_output_ = output;
-  const bool display_ready = output != PrivacyOutputState::isolated ||
+  const bool display_ready = !HasVirtualPrimary(output) ||
                              BindIsolatedDisplay(requested_monitor);
   // Startup and recovery both stop trying backends when the session ends.
   running_.store(true, std::memory_order_relaxed);
@@ -1266,7 +1266,7 @@ void ScreenCapturerWin::MaybeAdoptVirtualDisplay() {
       now - last_virtual_adoption_tick_ < 3000) return;
   last_virtual_adoption_tick_ = now;
   const auto virtual_name = GetDisplayLabel(FindVddDisplayDeviceName(
-      GetWindowsPrivacyOutputState() == PrivacyOutputState::isolated));
+      HasVirtualPrimary(GetWindowsPrivacyOutputState())));
   if (virtual_name.empty()) return;
   const int current_monitor = monitor_index_.load(std::memory_order_relaxed);
   LOG_INFO("Windows capturer: adopting VDD display '{}' in stream slot {}",
@@ -1641,7 +1641,7 @@ void ScreenCapturerWin::CheckDisplayPresence(ULONGLONG now) {
       (elapsed < 250 || (elapsed < 1000 &&
        !display_probe_requested_.load(std::memory_order_relaxed)))) return;
   last_display_probe_tick_ = now;
-  if (isolation == PrivacyOutputState::isolated && last_privacy_output_ != isolation)
+  if (HasVirtualPrimary(isolation) && last_privacy_output_ != isolation)
     last_virtual_adoption_tick_ = 0;
   last_privacy_output_ = isolation;
   const bool topology_changed =
@@ -1659,7 +1659,7 @@ void ScreenCapturerWin::CheckDisplayPresence(ULONGLONG now) {
     headless_recovery_.ShouldProvision(now, false, false, false);
     display_return_recovery_.Reset();
     prefer_closed_panel_gdi_ = false;
-    const auto name = isolation == PrivacyOutputState::isolated
+    const auto name = HasVirtualPrimary(isolation)
         ? GetDisplayLabel(FindVddDisplayDeviceName(true)) : std::string{};
     const bool capturing_target = !name.empty() && CapturesVddOutput(impl_.get(), name);
     std::lock_guard lock(alias_mutex_);
@@ -2330,7 +2330,7 @@ int ScreenCapturerWin::SecureDesktopCaptureLoop(bool normal_backend_suspended) {
     const int vdd_rate = VddTargetFrameRate();
     if (now >= next_vdd_rate_check || last_vdd_rate != vdd_rate) {
       const auto state = GetWindowsPrivacyOutputState();
-      const bool isolated = state == PrivacyOutputState::isolated;
+      const bool isolated = HasVirtualPrimary(state);
       if (isolated ||
           (state == PrivacyOutputState::inactive && virtual_display_.active() &&
            !virtual_display_busy_.load(std::memory_order_acquire))) {
@@ -2446,7 +2446,7 @@ int ScreenCapturerWin::SecureDesktopCaptureLoop(bool normal_backend_suspended) {
     bool isolated = false;
     if (!desktop_available || status.capture_active || post_secure_restart_pending) {
       const auto output = GetWindowsPrivacyOutputState();
-      isolated = output == PrivacyOutputState::isolated;
+      isolated = HasVirtualPrimary(output);
       // Normal topology probes are suspended during secure capture and restart.
       // If the guard has exited, restore the slot now so input and capture
       // no longer depend on the removed virtual display.

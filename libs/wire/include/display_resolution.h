@@ -96,6 +96,9 @@ struct DisplayResolutionInfo {
 
   // Independent virtual desktop. Changing its size never isolates a panel.
   bool independent_resize = false;
+  // Original panel mode when Windows can mirror a temporary primary back
+  // to the panel. Also identifies the mode to restore on leaving follow.
+  std::optional<DisplayResolution> mirror_source;
 
   bool UsesLogicalViewport() const {
     return viewport_follow != ViewportFollow::none && viewport_follow != ViewportFollow::pixel_modes;
@@ -115,7 +118,8 @@ struct DisplayResolutionInfo {
            supports_virtual_follow == other.supports_virtual_follow &&
            virtual_follow == other.virtual_follow && viewport_follow == other.viewport_follow &&
            viewport_limit == other.viewport_limit && scale_percentages == other.scale_percentages &&
-           scale_percent == other.scale_percent && independent_resize == other.independent_resize;
+           scale_percent == other.scale_percent && independent_resize == other.independent_resize &&
+           mirror_source == other.mirror_source;
   }
 };
 

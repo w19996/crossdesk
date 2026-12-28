@@ -61,6 +61,7 @@ inline DisplayResolution MatchControllerMode(const DisplayResolutionInfo &displa
 // may only exist on the virtual output, even when it shares the monitor's key.
 inline DisplayResolution FixedDisplayMode(const DisplayResolutionInfo &info,
                                           DisplayResolution physical_mode) {
+  if (info.mirror_source) return *info.mirror_source;
   for (const auto mode : {info.current, physical_mode})
     if (std::find(info.modes.begin(), info.modes.end(), mode) != info.modes.end())
       return mode;
@@ -73,6 +74,14 @@ inline std::optional<DisplayMatch> MatchControllerDisplay(
     const DisplayResolutionInfo &info, DisplayResolution target,
     DisplayMatchContext &display, float controller_scale, bool match_viewport,
     int viewport_scale, bool privacy_active) {
+  // Never fall back to modesetting the panel, even if it advertises the
+  // exact viewport. The existing desktop already suffices at its own size.
+  if (info.mirror_source) {
+    if (!info.supports_virtual_follow || !ValidVirtualFollowResolution(target) ||
+        display.declined_virtual_mode == target) return std::nullopt;
+    display.declined_virtual_mode = {};
+    return DisplayMatch{target, info.virtual_follow || !(info.current == target), 0};
+  }
   // An extension has its own output. Its requested size is already in
   // host units, even when the default desktop uses a different DPI.
   if (info.independent_resize && match_viewport && ValidVirtualFollowResolution(target))
